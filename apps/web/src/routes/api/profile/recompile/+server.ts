@@ -1,0 +1,98 @@
+import { llmAuditGateOutputSchema, llmProfileOutputSchema, PROMPTS } from "@sift/core";
+import { json } from "@sveltejs/kit";
+import { z } from "zod";
+import { createLlmClient } from "$lib/server/llm";
+import { getRepo } from "$lib/server/repo";
+import { workerClient } from "$lib/server/worker-client";
+import type { RequestHandler } from "./$types";
+
+const recompileSchema = z.object({
+  mode: z.enum(["incremental", "full"]),
+});
+
+export const POST: RequestHandler = async ({ request }) => {
+  const body = await request.json().catch(() => null);
+  const parsed = recompileSchema.safeParse(body);
+  if (!parsed.success) {
+    return json({ error: "mode must be 'incremental' or 'full'" }, { status: 400 });
+  }
+
+  if (parsed.data.mode === "full") {
+    try {
+      const result = await workerClient.runBootstrap();
+      return json({ ...result, mode: "full" });
+    } catch (err) {
+      return json(
+        { error: err instanceof Error ? err.message : "Failed to start full bootstrap scrape." },
+        { status: 409 },
+      );
+    }
+  }
+
+  try {
+    const repo = await getRepo();
+    const active = await repo.getActiveTasteProfile();
+    if (!active) {
+      return json({ error: "No active taste profile exists yet." }, { status: 400 });
+    }
+
+    const feedbackPosts = await repo.listUnauditedFeedbackPosts();
+    if (feedbackPosts.length === 0) {
+      return json({
+        ok: true,
+        mode: "incremental",
+        skipped: true,
+        reason: "No unaudited feedback.",
+      });
+    }
+
+    const llm = await createLlmClient(repo);
+    const gate = await llm.callStructured({
+      slot: "audit",
+      operation: "llm_audit_gate",
+      system: PROMPTS.auditGate.system,
+      user: PROMPTS.auditGate.buildUser(active.human_summary, feedbackPosts),
+      schema: llmAuditGateOutputSchema,
+      temperature: 0,
+    });
+
+    if (!gate.should_update) {
+      await repo.markPostsFeedbackAudited(feedbackPosts.map((p) => p.id));
+      return json({
+        ok: true,
+        mode: "incremental",
+        skipped: true,
+        reason: gate.rationale || "Feedback did not introduce new preferences.",
+      });
+    }
+
+    const compiled = await llm.callStructured({
+      slot: "strong",
+      operation: "llm_incremental_patch",
+      system: PROMPTS.incrementalPatch.system,
+      user: PROMPTS.incrementalPatch.buildUser(
+        active.human_summary,
+        active.telegraphic_instructions,
+        feedbackPosts,
+      ),
+      schema: llmProfileOutputSchema,
+      temperature: 0.2,
+      checkCnlField: (res) => res.telegraphic_instructions,
+    });
+
+    const nextProfile = await repo.createTasteProfileVersion({
+      human_summary: compiled.human_summary,
+      telegraphic_instructions: compiled.telegraphic_instructions,
+      compile_mode: "incremental",
+      audit_diff_note: compiled.audit_diff_note || gate.rationale,
+    });
+    await repo.markPostsFeedbackAudited(feedbackPosts.map((p) => p.id));
+
+    return json({ ok: true, mode: "incremental", skipped: false, profile: nextProfile });
+  } catch (err) {
+    return json(
+      { error: err instanceof Error ? err.message : "Incremental recompile failed." },
+      { status: 500 },
+    );
+  }
+};

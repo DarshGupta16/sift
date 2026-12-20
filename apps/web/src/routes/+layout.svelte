@@ -1,0 +1,54 @@
+<script lang="ts">
+import "../app.css";
+import { onMount } from "svelte";
+import { invalidateAll } from "$app/navigation";
+import { page } from "$app/state";
+import AuthBanner from "$lib/components/AuthBanner.svelte";
+import DriftBanner from "$lib/components/DriftBanner.svelte";
+import Nav from "$lib/components/Nav.svelte";
+import { liveStore } from "$lib/stores/live.svelte";
+
+let { data, children } = $props();
+
+onMount(() => {
+  return liveStore.connect();
+});
+
+let lastRevision = 0;
+$effect(() => {
+  const rev = liveStore.revision;
+  if (rev > lastRevision) {
+    lastRevision = rev;
+    void invalidateAll();
+  }
+});
+
+let isOnboarding = $derived(page.url.pathname.startsWith("/onboarding"));
+</script>
+
+<div class="min-h-screen flex flex-col">
+  {#if !isOnboarding}
+    <Nav
+      isRunning={Boolean(data.runningSession)}
+      liveConnected={liveStore.connected}
+    />
+    <AuthBanner show={data.settings?.x_auth_status === "auth_required"} />
+    <DriftBanner
+      show={Boolean(data.latestSession?.drift_alert)}
+      message={data.latestSession?.error_message ?? ""}
+    />
+  {/if}
+
+  <main class="flex-1">
+    {#if !data.pbReady && !isOnboarding}
+      <div class="mx-auto max-w-3xl px-5 py-16 text-center space-y-3">
+        <h1 class="font-serif text-3xl font-medium">Database unreachable</h1>
+        <p class="text-sm" style="color: var(--sift-muted);">
+          Sift could not connect to PocketBase. Confirm the <code>pocketbase</code> container is running and healthy.
+        </p>
+      </div>
+    {:else}
+      {@render children()}
+    {/if}
+  </main>
+</div>

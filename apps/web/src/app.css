@@ -1,0 +1,181 @@
+@import "tailwindcss";
+
+:root,
+:root[data-theme="light"] {
+  --sift-canvas: #f6f3ec;
+  --sift-surface: #fdfbf7;
+  --sift-ink: #1a1916;
+  --sift-muted: #5e5a52;
+  --sift-hairline: #ded8cb;
+  --sift-accent: #8c2d19;
+  --sift-accent-soft: #f3e4df;
+  --sift-tint: #efeae0;
+  --sift-amber: #9a5b13;
+  --sift-amber-soft: #f6ebd8;
+  --sift-green: #2c5e3b;
+  --sift-green-soft: #e4efe7;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --sift-canvas: #12110f;
+  --sift-surface: #1a1916;
+  --sift-ink: #ece7dd;
+  --sift-muted: #9e978b;
+  --sift-hairline: #2e2b26;
+  --sift-accent: #d46a4c;
+  --sift-accent-soft: #2e1d18;
+  --sift-tint: #1f1d19;
+  --sift-amber: #d99b43;
+  --sift-amber-soft: #2b2215;
+  --sift-green: #69a87d;
+  --sift-green-soft: #1a261e;
+  color-scheme: dark;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--sift-canvas);
+    color: var(--sift-ink);
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-serif {
+    font-family: "Newsreader", Georgia, Cambria, "Times New Roman", serif;
+  }
+
+  .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+}
+
+.sift-rule {
+  border-color: var(--sift-hairline);
+}
+
+.sift-surface {
+  background-color: var(--sift-surface);
+  border: 1px solid var(--sift-hairline);
+}
+
+.sift-tint {
+  background-color: var(--sift-tint);
+}
+
+.sift-btn-primary {
+  background-color: var(--sift-accent);
+  color: #fdfbf7;
+  transition: opacity 150ms ease;
+}
+
+.sift-btn-primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.sift-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sift-btn-secondary {
+  background-color: transparent;
+  color: var(--sift-ink);
+  border: 1px solid var(--sift-hairline);
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+.sift-btn-secondary:hover:not(:disabled) {
+  background-color: var(--sift-tint);
+}
+
+.sift-btn-secondary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sift-input {
+  background-color: var(--sift-surface);
+  border: 1px solid var(--sift-hairline);
+  color: var(--sift-ink);
+}
+
+.sift-input:focus {
+  outline: none;
+  border-color: var(--sift-accent);
+}
+
+.sift-prose {
+  font-size: 1rem;
+  line-height: 1.7;
+  color: var(--sift-ink);
+}
+
+.sift-prose h1,
+.sift-prose h2,
+.sift-prose h3 {
+  font-family: "Newsreader", Georgia, serif;
+  font-weight: 500;
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
+  letter-spacing: -0.01em;
+}
+
+.sift-prose h2 {
+  font-size: 1.35rem;
+}
+
+.sift-prose h3 {
+  font-size: 1.15rem;
+}
+
+.sift-prose p {
+  margin-bottom: 0.9rem;
+}
+
+.sift-prose ul,
+.sift-prose ol {
+  padding-left: 1.35rem;
+  margin-bottom: 1rem;
+}
+
+.sift-prose ul {
+  list-style: disc;
+}
+
+.sift-prose ol {
+  list-style: decimal;
+}
+
+.sift-prose li {
+  margin-bottom: 0.35rem;
+}
+
+.sift-prose a {
+  color: var(--sift-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.sift-prose code {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.875em;
+  background-color: var(--sift-tint);
+  padding: 0.1em 0.35em;
+  border-radius: 3px;
+}
+
+.sift-prose blockquote {
+  border-left: 2px solid var(--sift-accent);
+  padding-left: 1rem;
+  color: var(--sift-muted);
+  font-style: italic;
+  margin: 1rem 0;
+}

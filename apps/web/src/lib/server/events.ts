@@ -1,0 +1,68 @@
+import { COLLECTIONS } from "@sift/core";
+import { getPocketBaseClient } from "./repo";
+
+export interface SseEventMessage {
+  collection: string;
+  action: string;
+  id?: string;
+  timestamp: string;
+}
+
+type Listener = (msg: SseEventMessage) => void;
+
+const listeners = new Set<Listener>();
+let subscribed = false;
+let subscribingPromise: Promise<void> | null = null;
+
+const WATCHED_COLLECTIONS = [
+  COLLECTIONS.sessions,
+  COLLECTIONS.posts,
+  COLLECTIONS.briefs,
+  COLLECTIONS.tasteProfile,
+  COLLECTIONS.watchlistRules,
+  COLLECTIONS.settings,
+  COLLECTIONS.usageLogs,
+];
+
+function broadcast(msg: SseEventMessage): void {
+  for (const listener of listeners) {
+    listener(msg);
+  }
+}
+
+async function ensureRealtimeSubscribed(): Promise<void> {
+  if (subscribed) return;
+  if (subscribingPromise) return subscribingPromise;
+
+  subscribingPromise = (async () => {
+    try {
+      const pb = await getPocketBaseClient();
+      for (const collection of WATCHED_COLLECTIONS) {
+        await pb.collection(collection).subscribe("*", (e) => {
+          broadcast({
+            collection,
+            action: e.action,
+            id: e.record?.id,
+            timestamp: new Date().toISOString(),
+          });
+        });
+      }
+      subscribed = true;
+    } catch {
+      // Realtime subscription retries lazily on next SSE client connect.
+      subscribed = false;
+    } finally {
+      subscribingPromise = null;
+    }
+  })();
+
+  return subscribingPromise;
+}
+
+export async function addSseListener(listener: Listener): Promise<() => void> {
+  listeners.add(listener);
+  await ensureRealtimeSubscribed();
+  return () => {
+    listeners.delete(listener);
+  };
+}

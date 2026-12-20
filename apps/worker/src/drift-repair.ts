@@ -1,0 +1,98 @@
+import {
+  MAX_DRIFT_REPAIR_ATTEMPTS,
+  type ParserMappingJson,
+  redactPayloadSample,
+  type SiftRepository,
+  type TargetEndpoint,
+  validateMappingAgainstSample,
+} from "@sift/core";
+
+export type LlmRepairFn = (params: {
+  endpoint: TargetEndpoint;
+  previousMapping: ParserMappingJson;
+  redactedSample: string;
+  sessionId: string | null;
+}) => Promise<ParserMappingJson>;
+
+export interface DriftRepairOutcome {
+  repaired: boolean;
+  attemptsUsed: number;
+  promotedMapping: ParserMappingJson | null;
+  useDomFallback: boolean;
+  errors: string[];
+}
+
+/**
+ * Handles X GraphQL schema drift using data-only JSON mapping repair.
+ * Caps auto-repair strictly at 2 attempts; promotes only when deterministic
+ * validation passes. Otherwise raises `drift_alert` on the session.
+ */
+export async function attemptDriftRepair(params: {
+  endpoint: TargetEndpoint;
+  payload: unknown;
+  currentMapping: ParserMappingJson;
+  sessionId: string | null;
+  repo: SiftRepository;
+  llmRepairFn: LlmRepairFn;
+}): Promise<DriftRepairOutcome> {
+  const { endpoint, payload, currentMapping, sessionId, repo, llmRepairFn } = params;
+  const redactedSample = redactPayloadSample(payload);
+  const errors: string[] = [];
+
+  if (sessionId) {
+    const session = await repo.getSession(sessionId);
+    if (session) {
+      await repo.updateSession(sessionId, {
+        schema_drift_events: session.schema_drift_events + 1,
+      });
+    }
+  }
+
+  let latestMapping = currentMapping;
+  for (let attempt = 1; attempt <= MAX_DRIFT_REPAIR_ATTEMPTS; attempt++) {
+    let candidate: ParserMappingJson;
+    try {
+      candidate = await llmRepairFn({
+        endpoint,
+        previousMapping: latestMapping,
+        redactedSample,
+        sessionId,
+      });
+    } catch (err) {
+      errors.push(`attempt ${attempt}: ${err instanceof Error ? err.message : String(err)}`);
+      continue;
+    }
+
+    const validation = validateMappingAgainstSample(payload, candidate);
+    if (validation.valid) {
+      await repo.promoteParserMapping({
+        target_endpoint: endpoint,
+        mapping_json: candidate,
+        repair_source: "llm_auto",
+        validated_sample_count: validation.extractedCount,
+      });
+      return {
+        repaired: true,
+        attemptsUsed: attempt,
+        promotedMapping: candidate,
+        useDomFallback: false,
+        errors,
+      };
+    }
+
+    errors.push(`attempt ${attempt}: ${validation.errors.join("; ")}`);
+    latestMapping = candidate;
+  }
+
+  if (sessionId) {
+    await repo.updateSession(sessionId, { drift_alert: true });
+  }
+
+  return {
+    repaired: false,
+    attemptsUsed: MAX_DRIFT_REPAIR_ATTEMPTS,
+    promotedMapping: null,
+    useDomFallback: true,
+    errors,
+  };
+}

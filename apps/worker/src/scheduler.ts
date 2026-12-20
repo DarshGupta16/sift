@@ -1,0 +1,180 @@
+import type { ScheduleWindow, SettingsRecord, SiftRepository } from "@sift/core";
+
+function parseTimeToMinutes(hhmm: string): number {
+  const [hStr, mStr] = hhmm.split(":");
+  const h = Number.parseInt(hStr ?? "0", 10);
+  const m = Number.parseInt(mStr ?? "0", 10);
+  return h * 60 + m;
+}
+
+/**
+ * Deterministic 32-bit FNV-1a hash used for reproducible daily jitter.
+ */
+function deterministicHash(input: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+/**
+ * Returns the local calendar date (`YYYY-MM-DD`) and minute-of-day (`0..1439`)
+ * in the specified IANA timezone.
+ */
+export function getLocalClock(
+  now: Date,
+  timezone: string,
+): { localDate: string; minuteOfDay: number } {
+  try {
+    const formatter = new Intl.DateTimeFormat("en-CA", {
+      timeZone: timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+    const parts = formatter.formatToParts(now);
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
+    const localDate = `${get("year")}-${get("month")}-${get("day")}`;
+    const hour = Number.parseInt(get("hour"), 10) % 24;
+    const minute = Number.parseInt(get("minute"), 10);
+    return { localDate, minuteOfDay: hour * 60 + minute };
+  } catch {
+    return {
+      localDate: now.toISOString().slice(0, 10),
+      minuteOfDay: now.getUTCHours() * 60 + now.getUTCMinutes(),
+    };
+  }
+}
+
+/**
+ * Computes the deterministic target minute-of-day for a window on a local date.
+ * Always lies inside `[start_time, end_time]`.
+ */
+export function computeScheduledMinute(localDate: string, window: ScheduleWindow): number {
+  const start = parseTimeToMinutes(window.start_time);
+  const end = parseTimeToMinutes(window.end_time);
+  const low = Math.min(start, end);
+  const high = Math.max(start, end);
+  const span = high - low;
+  if (span === 0) return low;
+
+  const jitter = deterministicHash(`${localDate}:${window.id}`) % (span + 1);
+  return low + jitter;
+}
+
+/**
+ * Safety gate: automated sessions stay paused until onboarding is complete,
+ * X is authenticated, and an active taste profile exists.
+ */
+export function canRunScheduledSessions(
+  settings: Pick<SettingsRecord, "onboarding_completed" | "x_auth_status">,
+  hasActiveTasteProfile: boolean,
+): boolean {
+  return (
+    settings.onboarding_completed === true &&
+    settings.x_auth_status === "authenticated" &&
+    hasActiveTasteProfile
+  );
+}
+
+/**
+ * Finds the first enabled circadian window due to run at `now` that has not
+ * yet run on the current local date.
+ */
+export function findDueWindow(params: {
+  settings: Pick<
+    SettingsRecord,
+    | "onboarding_completed"
+    | "x_auth_status"
+    | "timezone"
+    | "schedule_windows"
+    | "window_run_history"
+  >;
+  hasActiveTasteProfile: boolean;
+  now: Date;
+}): { window: ScheduleWindow; localDate: string } | null {
+  const { settings, hasActiveTasteProfile, now } = params;
+  if (!canRunScheduledSessions(settings, hasActiveTasteProfile)) {
+    return null;
+  }
+
+  const { localDate, minuteOfDay } = getLocalClock(now, settings.timezone);
+  for (const win of settings.schedule_windows) {
+    if (!win.enabled) continue;
+    if (settings.window_run_history[win.id] === localDate) continue;
+
+    const targetMinute = computeScheduledMinute(localDate, win);
+    if (minuteOfDay >= targetMinute) {
+      return { window: win, localDate };
+    }
+  }
+
+  return null;
+}
+
+export interface SchedulerCallbacks {
+  onRunWindow: (window: ScheduleWindow) => Promise<void>;
+  onNightlyMaintenance: () => Promise<void>;
+}
+
+/**
+ * Periodically checks circadian schedule windows and nightly audit/prune slot.
+ */
+export function startSchedulerLoop(
+  repo: SiftRepository,
+  callbacks: SchedulerCallbacks,
+  intervalMs = 60_000,
+): () => void {
+  let lastMaintenanceDate = "";
+  let running = false;
+
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const settings = await repo.getSettings();
+      const profile = await repo.getActiveTasteProfile();
+      const now = new Date();
+      const { localDate, minuteOfDay } = getLocalClock(now, settings.timezone);
+
+      // Nightly audit + prune at 03:30 local time
+      if (minuteOfDay >= 210 && lastMaintenanceDate !== localDate) {
+        lastMaintenanceDate = localDate;
+        await callbacks.onNightlyMaintenance();
+      }
+
+      const activeSession = await repo.getRunningSession();
+      if (activeSession) return;
+
+      const due = findDueWindow({
+        settings,
+        hasActiveTasteProfile: profile !== null,
+        now,
+      });
+      if (!due) return;
+
+      await repo.updateSettings({
+        window_run_history: {
+          ...settings.window_run_history,
+          [due.window.id]: due.localDate,
+        },
+      });
+      await callbacks.onRunWindow(due.window);
+    } catch (err) {
+      console.error("[scheduler] tick error:", err);
+    } finally {
+      running = false;
+    }
+  };
+
+  const timer = setInterval(() => {
+    void tick();
+  }, intervalMs);
+
+  return () => clearInterval(timer);
+}

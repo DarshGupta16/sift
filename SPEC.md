@@ -33,7 +33,7 @@ Three decoupled services run inside Docker Compose over an internal bridge netwo
 | **Harvester Worker** | TypeScript, Playwright (Bun 1.5+ on Microsoft Playwright base image), `Xvfb` + `fluxbox` + `x11vnc` + `websockify` + `noVNC` | Runs headed Chromium (`headless: false`) backed by a persistent user-data volume (`shm_size: "2gb"`); executes scheduled, manual, and bootstrap sessions; intercepts GraphQL responses; enforces two-layer `view_only` lock; runs Jev scoring, background `@mozilla/readability` fetches, post-session Brief synthesis, nightly incremental audits, and TTL pruning. |
 | **Database** | PocketBase `v0.40.6` (pinned) | Owns the embedded SQLite WAL database, single-writer serialization, realtime event stream, REST API, and Admin UI (`/_/`). Runs on the internal Docker bridge network with host bind `127.0.0.1:8090` only. All 9 collections set API rules to `null` (superuser-only). |
 
-Workspace management, scripts, and offline tests use **Bun 1.5+** (`bun.lock`, `bun test`). All Web Server and Worker reads and writes pass through a single typed TypeScript repository module wrapping the PocketBase SDK. Neither service scatters raw PocketBase filter strings outside this seam.
+Workspace management, scripts, and offline tests use **Bun 1.5+** (`bun.lock`, `bun test`). Linting and formatting use **Biome** (`biome.json`). All Web Server and Worker reads and writes pass through a single typed TypeScript repository module wrapping the PocketBase SDK. Neither service scatters raw PocketBase filter strings outside this seam.
 
 ---
 
@@ -81,7 +81,7 @@ Dwell timing balances anti-bot realism against X's recommendation feedback loop:
 
 * **Low-alignment posts & non-matching ads:** Pause `300–700 ms` (brief eye-scan) before scrolling past.
 * **Promoted posts matching a Watchlist rule:** Capture immediately, pause up to `7 s` with randomized jitter (never a full long-read dwell), and scroll past.
-* **Relevant normal posts, expanded native articles & threads:** Compute read duration from total word count (`base WPM ± jitter`) and perform slow micro-scrolls across long content before advancing.
+* **Relevant normal posts, expanded native articles & threads:** Compute read duration from total word count (`base_wpm` ± jitter, default `238 WPM` with `±26%` jitter spanning `~176–300 WPM` per Brysbaert 2019 adult silent non-fiction reading rate) and perform slow micro-scrolls across long content before advancing.
 
 ---
 

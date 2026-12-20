@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@sift/core": "workspace:*",
-    "playwright": "1.52.0",
+    "playwright": "^1.66.1",
     "pocketbase": "^0.26.0",
     "zod": "^3.25.0"
   },

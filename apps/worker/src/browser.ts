@@ -39,6 +39,7 @@ export async function setViewOnly(enabled: boolean): Promise<void> {
 export class BrowserManager {
   private context: BrowserContext | null = null;
   private page: Page | null = null;
+  private interactiveProc: ReturnType<typeof Bun.spawn> | null = null;
 
   constructor(
     private readonly profileDir: string,
@@ -46,7 +47,31 @@ export class BrowserManager {
   ) {}
 
   isOpen(): boolean {
-    return this.context !== null;
+    return this.context !== null || this.interactiveProc !== null;
+  }
+
+  private async closeInteractive(): Promise<void> {
+    if (!this.interactiveProc) return;
+    const proc = this.interactiveProc;
+    this.interactiveProc = null;
+    try {
+      proc.kill("SIGTERM");
+      const timeout = new Promise<void>((resolve) => setTimeout(resolve, 5000));
+      await Promise.race([proc.exited.then(() => undefined), timeout]);
+      if (proc.exitCode === null) {
+        proc.kill("SIGKILL");
+        await proc.exited.catch(() => undefined);
+      }
+    } catch {
+      // Process may have already exited.
+    }
+  }
+
+  private async closeContext(): Promise<void> {
+    if (!this.context) return;
+    await this.context.close().catch(() => undefined);
+    this.context = null;
+    this.page = null;
   }
 
   async ensurePage(): Promise<Page> {
@@ -54,14 +79,17 @@ export class BrowserManager {
       return this.page;
     }
 
+    await this.closeInteractive();
     removeStaleLocks(this.profileDir);
 
     this.context = await chromium.launchPersistentContext(this.profileDir, {
       headless: false,
-      viewport: { width: 1440, height: 900 },
+      viewport: null,
+      ignoreDefaultArgs: ["--enable-automation"],
       args: [
         "--no-sandbox",
         "--disable-dev-shm-usage",
+        "--window-size=1440,900",
         "--disable-blink-features=AutomationControlled",
       ],
     });
@@ -71,13 +99,38 @@ export class BrowserManager {
     return this.page;
   }
 
+  /**
+   * Opens a plain, non-automated Chromium window on X's login page inside noVNC
+   * so X's web client does not stall on Playwright CDP / automation flags.
+   */
   async openLoginPage(): Promise<void> {
     await setViewOnly(false);
-    const page = await this.ensurePage();
-    await page.goto("https://x.com/i/flow/login", {
-      waitUntil: "domcontentloaded",
-      timeout: 30000,
-    });
+    await this.closeContext();
+
+    if (this.interactiveProc && this.interactiveProc.exitCode === null) {
+      return;
+    }
+
+    removeStaleLocks(this.profileDir);
+    const executable = chromium.executablePath();
+    this.interactiveProc = Bun.spawn(
+      [
+        executable,
+        `--user-data-dir=${this.profileDir}`,
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--window-size=1440,900",
+        "--window-position=0,0",
+        "https://x.com/i/flow/login",
+      ],
+      {
+        stdout: "ignore",
+        stderr: "ignore",
+        env: { ...process.env, DISPLAY: process.env.DISPLAY || ":99" },
+      },
+    );
   }
 
   /**
@@ -138,10 +191,7 @@ export class BrowserManager {
   }
 
   async close(): Promise<void> {
-    if (this.context) {
-      await this.context.close().catch(() => undefined);
-      this.context = null;
-      this.page = null;
-    }
+    await this.closeInteractive();
+    await this.closeContext();
   }
 }

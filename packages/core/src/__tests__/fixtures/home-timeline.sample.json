@@ -1,0 +1,97 @@
+{
+  "data": {
+    "home": {
+      "home_timeline_urt": {
+        "instructions": [
+          {
+            "type": "TimelineAddEntries",
+            "entries": [
+              {
+                "entryId": "tweet-1001",
+                "content": {
+                  "itemContent": {
+                    "tweet_results": {
+                      "result": {
+                        "__typename": "Tweet",
+                        "rest_id": "1001",
+                        "core": {
+                          "user_results": {
+                            "result": {
+                              "legacy": {
+                                "screen_name": "systems_eng",
+                                "name": "Systems Eng"
+                              }
+                            }
+                          }
+                        },
+                        "legacy": {
+                          "full_text": "Short preview...",
+                          "created_at": "Mon Dec 20 02:00:00 +0000 2026",
+                          "conversation_id_str": "1001",
+                          "self_thread": { "id_str": "1001" },
+                          "entities": {
+                            "urls": [
+                              { "expanded_url": "https://example.com/benchmarks" },
+                              { "expanded_url": "https://x.com/systems_eng/status/1001" }
+                            ]
+                          }
+                        },
+                        "note_tweet": {
+                          "note_tweet_results": {
+                            "result": {
+                              "text": "Full long-form note tweet with benchmarks and memory layout details."
+                            }
+                          }
+                        },
+                        "quoted_status_result": {
+                          "result": {
+                            "legacy": {
+                              "full_text": "Quoted original benchmark claim."
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "entryId": "promoted-tweet-1002",
+                "content": {
+                  "itemContent": {
+                    "promotedMetadata": { "impressionId": "imp-123" },
+                    "tweet_results": {
+                      "result": {
+                        "__typename": "TweetWithVisibilityResults",
+                        "tweet": {
+                          "rest_id": "1002",
+                          "core": {
+                            "user_results": {
+                              "result": {
+                                "legacy": {
+                                  "screen_name": "hackathon_org",
+                                  "name": "Hackathon Org"
+                                }
+                              }
+                            }
+                          },
+                          "legacy": {
+                            "full_text": "Applications open for the Spring AI Hackathon. Submit before Friday.",
+                            "created_at": "Mon Dec 20 02:10:00 +0000 2026",
+                            "entities": {
+                              "urls": [{ "expanded_url": "https://hackathon.example/apply" }]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

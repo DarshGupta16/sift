@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Understanding SQLite WAL Mode</title>
+  </head>
+  <body>
+    <nav><a href="/">Home</a> <a href="/about">About</a></nav>
+    <article>
+      <h1>Understanding SQLite WAL Mode</h1>
+      <p class="byline">By Jane Engineer</p>
+      <p>
+        Write-Ahead Logging allows concurrent readers alongside a single writer in SQLite.
+        Instead of rewriting database pages directly, SQLite appends modifications to a separate WAL file.
+      </p>
+      <p>
+        This design keeps read latency predictable for local-first applications and small self-hosted stacks.
+        Checkpoints periodically merge WAL frames back into the main database file.
+      </p>
+    </article>
+    <footer>Copyright Example</footer>
+  </body>
+</html>

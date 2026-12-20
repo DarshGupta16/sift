@@ -1,0 +1,401 @@
+import type { PostSource, TargetEndpoint } from "./constants";
+import { createDefaultSettings } from "./defaults";
+import type {
+  BriefRecord,
+  ParserMappingRecord,
+  PostListFilter,
+  PostRecord,
+  PruneResult,
+  SeenItemRecord,
+  SessionRecord,
+  SettingsRecord,
+  SiftRepository,
+  TasteProfileRecord,
+  UsageLogRecord,
+  WatchlistRuleRecord,
+} from "./types";
+
+/**
+ * Offline in-memory `SiftRepository` implementing identical lock, versioning,
+ * uniqueness, watchlist, usage, and Retention Invariant #7 semantics.
+ */
+export class MemoryRepository implements SiftRepository {
+  private idSeq = 1;
+  private settings: SettingsRecord;
+  private posts = new Map<string, PostRecord>();
+  private seenItems = new Map<string, SeenItemRecord>();
+  private watchlistRules = new Map<string, WatchlistRuleRecord>();
+  private tasteProfiles: TasteProfileRecord[] = [];
+  private briefs = new Map<string, BriefRecord>();
+  private sessions = new Map<string, SessionRecord>();
+  private parserMappings: ParserMappingRecord[] = [];
+  private usageLogs: UsageLogRecord[] = [];
+
+  constructor(initialTimezone = "UTC") {
+    this.settings = { id: this.nextId("settings"), ...createDefaultSettings(initialTimezone) };
+  }
+
+  private nextId(prefix: string): string {
+    const id = `${prefix}_${this.idSeq}`;
+    this.idSeq += 1;
+    return id;
+  }
+
+  async getSettings(): Promise<SettingsRecord> {
+    return structuredClone(this.settings);
+  }
+
+  async updateSettings(
+    patch: Partial<Omit<SettingsRecord, "id" | "singleton_key">>,
+  ): Promise<SettingsRecord> {
+    this.settings = { ...this.settings, ...structuredClone(patch) };
+    return structuredClone(this.settings);
+  }
+
+  async upsertPost(input: Omit<PostRecord, "id"> & { id?: string }): Promise<PostRecord> {
+    const existing = await this.getPostByExternalId(input.source, input.external_id);
+    if (existing) {
+      const updated: PostRecord = { ...existing, ...structuredClone(input), id: existing.id };
+      this.posts.set(existing.id, updated);
+      return structuredClone(updated);
+    }
+    const id = input.id ?? this.nextId("post");
+    const created: PostRecord = { ...structuredClone(input), id };
+    this.posts.set(id, created);
+    return structuredClone(created);
+  }
+
+  async getPost(id: string): Promise<PostRecord | null> {
+    const row = this.posts.get(id);
+    return row ? structuredClone(row) : null;
+  }
+
+  async getPostByExternalId(source: PostSource, externalId: string): Promise<PostRecord | null> {
+    for (const row of this.posts.values()) {
+      if (row.source === source && row.external_id === externalId) {
+        return structuredClone(row);
+      }
+    }
+    return null;
+  }
+
+  async updatePost(id: string, patch: Partial<Omit<PostRecord, "id">>): Promise<PostRecord> {
+    const existing = this.posts.get(id);
+    if (!existing) throw new Error(`Post not found: ${id}`);
+    const updated: PostRecord = { ...existing, ...structuredClone(patch), id };
+    this.posts.set(id, updated);
+    return structuredClone(updated);
+  }
+
+  async listPosts(filter: PostListFilter = {}): Promise<PostRecord[]> {
+    let rows = [...this.posts.values()];
+    const minRelevance = filter.min_relevance;
+    if (minRelevance !== undefined) {
+      rows = rows.filter((p) => p.relevance >= minRelevance);
+    }
+    if (filter.session_id) {
+      rows = rows.filter((p) => p.session_id === filter.session_id);
+    }
+    if (filter.score_status) {
+      rows = rows.filter((p) => p.score_status === filter.score_status);
+    }
+    if (filter.article_status) {
+      rows = rows.filter((p) => p.article_status === filter.article_status);
+    }
+    const sinceIso = filter.since_iso;
+    if (sinceIso) {
+      rows = rows.filter((p) => p.harvested_at >= sinceIso);
+    }
+    const untilIso = filter.until_iso;
+    if (untilIso) {
+      rows = rows.filter((p) => p.harvested_at <= untilIso);
+    }
+    if (filter.pinned !== undefined) {
+      rows = rows.filter((p) => p.pinned === filter.pinned);
+    }
+    rows.sort((a, b) => b.harvested_at.localeCompare(a.harvested_at));
+    return rows.slice(0, filter.limit ?? 200).map((r) => structuredClone(r));
+  }
+
+  async listUnauditedFeedbackPosts(): Promise<PostRecord[]> {
+    return [...this.posts.values()]
+      .filter(
+        (p) =>
+          !p.feedback_audited &&
+          (p.feedback === "down" || (p.user_note !== null && p.user_note.trim().length > 0)),
+      )
+      .sort((a, b) => a.harvested_at.localeCompare(b.harvested_at))
+      .map((r) => structuredClone(r));
+  }
+
+  async markPostsFeedbackAudited(ids: string[]): Promise<void> {
+    for (const id of ids) {
+      const row = this.posts.get(id);
+      if (row) row.feedback_audited = true;
+    }
+  }
+
+  async deletePost(id: string): Promise<void> {
+    this.posts.delete(id);
+  }
+
+  async hasSeen(source: PostSource, externalId: string): Promise<boolean> {
+    return this.seenItems.has(`${source}:${externalId}`);
+  }
+
+  async markSeen(
+    source: PostSource,
+    externalId: string,
+    seenAtIso = new Date().toISOString(),
+  ): Promise<SeenItemRecord> {
+    const key = `${source}:${externalId}`;
+    const existing = this.seenItems.get(key);
+    if (existing) {
+      existing.seen_at = seenAtIso;
+      return structuredClone(existing);
+    }
+    const created: SeenItemRecord = {
+      id: this.nextId("seen"),
+      source,
+      external_id: externalId,
+      seen_at: seenAtIso,
+    };
+    this.seenItems.set(key, created);
+    return structuredClone(created);
+  }
+
+  async listWatchlistRules(enabledOnly = false): Promise<WatchlistRuleRecord[]> {
+    return [...this.watchlistRules.values()]
+      .filter((r) => (enabledOnly ? r.enabled : true))
+      .sort((a, b) => a.slug.localeCompare(b.slug))
+      .map((r) => structuredClone(r));
+  }
+
+  async getWatchlistRule(id: string): Promise<WatchlistRuleRecord | null> {
+    const row = this.watchlistRules.get(id);
+    return row ? structuredClone(row) : null;
+  }
+
+  async createWatchlistRule(input: Omit<WatchlistRuleRecord, "id">): Promise<WatchlistRuleRecord> {
+    for (const existing of this.watchlistRules.values()) {
+      if (existing.slug === input.slug) {
+        throw new Error(`Duplicate watchlist rule slug: ${input.slug}`);
+      }
+    }
+    const created: WatchlistRuleRecord = { ...structuredClone(input), id: this.nextId("watch") };
+    this.watchlistRules.set(created.id, created);
+    return structuredClone(created);
+  }
+
+  async updateWatchlistRule(
+    id: string,
+    patch: Partial<Omit<WatchlistRuleRecord, "id">>,
+  ): Promise<WatchlistRuleRecord> {
+    const existing = this.watchlistRules.get(id);
+    if (!existing) throw new Error(`Watchlist rule not found: ${id}`);
+    const updated: WatchlistRuleRecord = { ...existing, ...structuredClone(patch), id };
+    this.watchlistRules.set(id, updated);
+    return structuredClone(updated);
+  }
+
+  async deleteWatchlistRule(id: string): Promise<void> {
+    this.watchlistRules.delete(id);
+  }
+
+  async getActiveTasteProfile(): Promise<TasteProfileRecord | null> {
+    const active = this.tasteProfiles
+      .filter((p) => p.is_active)
+      .sort((a, b) => b.version - a.version)[0];
+    return active ? structuredClone(active) : null;
+  }
+
+  async listTasteProfiles(): Promise<TasteProfileRecord[]> {
+    return [...this.tasteProfiles]
+      .sort((a, b) => b.version - a.version)
+      .map((p) => structuredClone(p));
+  }
+
+  async createTasteProfileVersion(
+    input: Omit<TasteProfileRecord, "id" | "version" | "is_active" | "created">,
+  ): Promise<TasteProfileRecord> {
+    const maxVersion = this.tasteProfiles.reduce((max, p) => Math.max(max, p.version), 0);
+    for (const row of this.tasteProfiles) {
+      row.is_active = false;
+    }
+    const created: TasteProfileRecord = {
+      ...structuredClone(input),
+      id: this.nextId("profile"),
+      version: maxVersion + 1,
+      is_active: true,
+      created: new Date().toISOString(),
+    };
+    this.tasteProfiles.push(created);
+    return structuredClone(created);
+  }
+
+  async getBriefByDate(briefDate: string): Promise<BriefRecord | null> {
+    const row = this.briefs.get(briefDate);
+    return row ? structuredClone(row) : null;
+  }
+
+  async listBriefs(limit = 14): Promise<BriefRecord[]> {
+    return [...this.briefs.values()]
+      .sort((a, b) => b.brief_date.localeCompare(a.brief_date))
+      .slice(0, limit)
+      .map((b) => structuredClone(b));
+  }
+
+  async upsertBrief(input: Omit<BriefRecord, "id" | "updated">): Promise<BriefRecord> {
+    const existing = this.briefs.get(input.brief_date);
+    const updated: BriefRecord = {
+      ...structuredClone(input),
+      id: existing?.id ?? this.nextId("brief"),
+      updated: new Date().toISOString(),
+    };
+    this.briefs.set(input.brief_date, updated);
+    return structuredClone(updated);
+  }
+
+  async getRunningSession(): Promise<SessionRecord | null> {
+    const running = [...this.sessions.values()].find((s) => s.status === "running");
+    return running ? structuredClone(running) : null;
+  }
+
+  async getSession(id: string): Promise<SessionRecord | null> {
+    const row = this.sessions.get(id);
+    return row ? structuredClone(row) : null;
+  }
+
+  async listSessions(limit = 20): Promise<SessionRecord[]> {
+    return [...this.sessions.values()]
+      .sort((a, b) => b.started_at.localeCompare(a.started_at))
+      .slice(0, limit)
+      .map((s) => structuredClone(s));
+  }
+
+  async createSession(input: Omit<SessionRecord, "id">): Promise<SessionRecord> {
+    if (input.status === "running") {
+      const running = await this.getRunningSession();
+      if (running) {
+        throw new Error(`Single-browser lock active: session ${running.id} is already running.`);
+      }
+    }
+    const created: SessionRecord = { ...structuredClone(input), id: this.nextId("session") };
+    this.sessions.set(created.id, created);
+    return structuredClone(created);
+  }
+
+  async updateSession(
+    id: string,
+    patch: Partial<Omit<SessionRecord, "id">>,
+  ): Promise<SessionRecord> {
+    const existing = this.sessions.get(id);
+    if (!existing) throw new Error(`Session not found: ${id}`);
+    const updated: SessionRecord = { ...existing, ...structuredClone(patch), id };
+    this.sessions.set(id, updated);
+    return structuredClone(updated);
+  }
+
+  async reconcileStaleRunningSessions(): Promise<number> {
+    let count = 0;
+    const endedAt = new Date().toISOString();
+    for (const session of this.sessions.values()) {
+      if (session.status === "running") {
+        session.status = "failed";
+        session.ended_at = endedAt;
+        session.error_message =
+          session.error_message || "Reconciled stale running session after restart.";
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  async getActiveParserMapping(endpoint: TargetEndpoint): Promise<ParserMappingRecord | null> {
+    const active = this.parserMappings
+      .filter((m) => m.target_endpoint === endpoint && m.is_active)
+      .sort((a, b) => b.version - a.version)[0];
+    return active ? structuredClone(active) : null;
+  }
+
+  async listParserMappings(endpoint?: TargetEndpoint): Promise<ParserMappingRecord[]> {
+    return this.parserMappings
+      .filter((m) => (endpoint ? m.target_endpoint === endpoint : true))
+      .sort((a, b) => b.version - a.version)
+      .map((m) => structuredClone(m));
+  }
+
+  async promoteParserMapping(
+    input: Omit<ParserMappingRecord, "id" | "version" | "is_active" | "created">,
+  ): Promise<ParserMappingRecord> {
+    const sameEndpoint = this.parserMappings.filter(
+      (m) => m.target_endpoint === input.target_endpoint,
+    );
+    const maxVersion = sameEndpoint.reduce((max, m) => Math.max(max, m.version), 0);
+    for (const row of sameEndpoint) {
+      row.is_active = false;
+    }
+    const created: ParserMappingRecord = {
+      ...structuredClone(input),
+      id: this.nextId("mapping"),
+      version: maxVersion + 1,
+      is_active: true,
+      created: new Date().toISOString(),
+    };
+    this.parserMappings.push(created);
+    return structuredClone(created);
+  }
+
+  async recordUsage(input: Omit<UsageLogRecord, "id" | "created">): Promise<UsageLogRecord> {
+    const created: UsageLogRecord = {
+      ...structuredClone(input),
+      id: this.nextId("usage"),
+      created: new Date().toISOString(),
+    };
+    this.usageLogs.push(created);
+    return structuredClone(created);
+  }
+
+  async listUsageLogs(sinceIso?: string): Promise<UsageLogRecord[]> {
+    return this.usageLogs
+      .filter((l) => (sinceIso ? l.created >= sinceIso : true))
+      .sort((a, b) => a.created.localeCompare(b.created))
+      .map((l) => structuredClone(l));
+  }
+
+  async pruneExpiredData(
+    nowIso: string,
+    postTtlDays: number,
+    seenTtlDays: number,
+  ): Promise<PruneResult> {
+    const nowMs = Date.parse(nowIso);
+    const postCutoffIso = new Date(nowMs - postTtlDays * 86_400_000).toISOString();
+    const seenCutoffIso = new Date(nowMs - seenTtlDays * 86_400_000).toISOString();
+
+    let postsDeleted = 0;
+    for (const [id, post] of [...this.posts.entries()]) {
+      if (post.pinned) continue;
+      if (post.harvested_at >= postCutoffIso) continue;
+      const hasActionableFeedback =
+        post.feedback === "down" || (post.user_note !== null && post.user_note.trim().length > 0);
+      if (hasActionableFeedback && !post.feedback_audited) {
+        continue;
+      }
+      this.posts.delete(id);
+      postsDeleted += 1;
+    }
+
+    let seenItemsDeleted = 0;
+    for (const [key, item] of [...this.seenItems.entries()]) {
+      if (item.seen_at < seenCutoffIso) {
+        this.seenItems.delete(key);
+        seenItemsDeleted += 1;
+      }
+    }
+
+    return {
+      posts_deleted: postsDeleted,
+      seen_items_deleted: seenItemsDeleted,
+    };
+  }
+}

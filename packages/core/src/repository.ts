@@ -1,0 +1,438 @@
+import type PocketBase from "pocketbase";
+import {
+  COLLECTIONS,
+  type PostSource,
+  SETTINGS_SINGLETON_KEY,
+  type TargetEndpoint,
+} from "./constants";
+import { createDefaultSettings } from "./defaults";
+import type {
+  BriefRecord,
+  ParserMappingRecord,
+  PostListFilter,
+  PostRecord,
+  PruneResult,
+  SeenItemRecord,
+  SessionRecord,
+  SettingsRecord,
+  SiftRepository,
+  TasteProfileRecord,
+  UsageLogRecord,
+  WatchlistRuleRecord,
+} from "./types";
+
+function escapeFilterValue(value: string): string {
+  return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+}
+
+function isNotFoundError(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "status" in err &&
+    (err as { status?: number }).status === 404
+  );
+}
+
+/**
+ * Typed PocketBase adapter implementing `SiftRepository`.
+ * This is the sole seam where PocketBase filter strings and SDK calls live.
+ */
+export class PocketBaseRepository implements SiftRepository {
+  constructor(private readonly pb: PocketBase) {}
+
+  async getSettings(): Promise<SettingsRecord> {
+    try {
+      const record = await this.pb
+        .collection(COLLECTIONS.settings)
+        .getFirstListItem<SettingsRecord>(
+          `singleton_key = "${escapeFilterValue(SETTINGS_SINGLETON_KEY)}"`,
+        );
+      return record;
+    } catch (err) {
+      if (!isNotFoundError(err)) throw err;
+      return this.pb
+        .collection(COLLECTIONS.settings)
+        .create<SettingsRecord>(createDefaultSettings(process.env.TZ || "UTC"));
+    }
+  }
+
+  async updateSettings(
+    patch: Partial<Omit<SettingsRecord, "id" | "singleton_key">>,
+  ): Promise<SettingsRecord> {
+    const current = await this.getSettings();
+    return this.pb.collection(COLLECTIONS.settings).update<SettingsRecord>(current.id, patch);
+  }
+
+  async upsertPost(input: Omit<PostRecord, "id"> & { id?: string }): Promise<PostRecord> {
+    const existing = await this.getPostByExternalId(input.source, input.external_id);
+    if (existing) {
+      const { id: _ignored, ...rest } = input;
+      return this.pb.collection(COLLECTIONS.posts).update<PostRecord>(existing.id, rest);
+    }
+    const { id: _ignored, ...rest } = input;
+    return this.pb.collection(COLLECTIONS.posts).create<PostRecord>(rest);
+  }
+
+  async getPost(id: string): Promise<PostRecord | null> {
+    try {
+      return await this.pb.collection(COLLECTIONS.posts).getOne<PostRecord>(id);
+    } catch (err) {
+      if (isNotFoundError(err)) return null;
+      throw err;
+    }
+  }
+
+  async getPostByExternalId(source: PostSource, externalId: string): Promise<PostRecord | null> {
+    try {
+      return await this.pb
+        .collection(COLLECTIONS.posts)
+        .getFirstListItem<PostRecord>(
+          `source = "${escapeFilterValue(source)}" && external_id = "${escapeFilterValue(externalId)}"`,
+        );
+    } catch (err) {
+      if (isNotFoundError(err)) return null;
+      throw err;
+    }
+  }
+
+  async updatePost(id: string, patch: Partial<Omit<PostRecord, "id">>): Promise<PostRecord> {
+    return this.pb.collection(COLLECTIONS.posts).update<PostRecord>(id, patch);
+  }
+
+  async listPosts(filter: PostListFilter = {}): Promise<PostRecord[]> {
+    const clauses: string[] = [];
+    if (filter.min_relevance !== undefined) {
+      clauses.push(`relevance >= ${Number(filter.min_relevance)}`);
+    }
+    if (filter.session_id) {
+      clauses.push(`session_id = "${escapeFilterValue(filter.session_id)}"`);
+    }
+    if (filter.score_status) {
+      clauses.push(`score_status = "${escapeFilterValue(filter.score_status)}"`);
+    }
+    if (filter.article_status) {
+      clauses.push(`article_status = "${escapeFilterValue(filter.article_status)}"`);
+    }
+    if (filter.since_iso) {
+      clauses.push(`harvested_at >= "${escapeFilterValue(filter.since_iso)}"`);
+    }
+    if (filter.until_iso) {
+      clauses.push(`harvested_at <= "${escapeFilterValue(filter.until_iso)}"`);
+    }
+    if (filter.pinned !== undefined) {
+      clauses.push(`pinned = ${filter.pinned ? "true" : "false"}`);
+    }
+
+    const filterStr = clauses.join(" && ");
+    const limit = filter.limit ?? 200;
+    const result = await this.pb.collection(COLLECTIONS.posts).getList<PostRecord>(1, limit, {
+      filter: filterStr || undefined,
+      sort: "-harvested_at",
+    });
+    return result.items;
+  }
+
+  async listUnauditedFeedbackPosts(): Promise<PostRecord[]> {
+    const result = await this.pb.collection(COLLECTIONS.posts).getFullList<PostRecord>({
+      filter:
+        '(feedback = "down" || (user_note != "" && user_note != null)) && feedback_audited = false',
+      sort: "harvested_at",
+    });
+    return result;
+  }
+
+  async markPostsFeedbackAudited(ids: string[]): Promise<void> {
+    for (const id of ids) {
+      await this.pb.collection(COLLECTIONS.posts).update(id, { feedback_audited: true });
+    }
+  }
+
+  async deletePost(id: string): Promise<void> {
+    await this.pb.collection(COLLECTIONS.posts).delete(id);
+  }
+
+  async hasSeen(source: PostSource, externalId: string): Promise<boolean> {
+    try {
+      await this.pb
+        .collection(COLLECTIONS.seenItems)
+        .getFirstListItem(
+          `source = "${escapeFilterValue(source)}" && external_id = "${escapeFilterValue(externalId)}"`,
+        );
+      return true;
+    } catch (err) {
+      if (isNotFoundError(err)) return false;
+      throw err;
+    }
+  }
+
+  async markSeen(
+    source: PostSource,
+    externalId: string,
+    seenAtIso = new Date().toISOString(),
+  ): Promise<SeenItemRecord> {
+    try {
+      const existing = await this.pb
+        .collection(COLLECTIONS.seenItems)
+        .getFirstListItem<SeenItemRecord>(
+          `source = "${escapeFilterValue(source)}" && external_id = "${escapeFilterValue(externalId)}"`,
+        );
+      return this.pb
+        .collection(COLLECTIONS.seenItems)
+        .update<SeenItemRecord>(existing.id, { seen_at: seenAtIso });
+    } catch (err) {
+      if (!isNotFoundError(err)) throw err;
+      return this.pb.collection(COLLECTIONS.seenItems).create<SeenItemRecord>({
+        source,
+        external_id: externalId,
+        seen_at: seenAtIso,
+      });
+    }
+  }
+
+  async listWatchlistRules(enabledOnly = false): Promise<WatchlistRuleRecord[]> {
+    return this.pb.collection(COLLECTIONS.watchlistRules).getFullList<WatchlistRuleRecord>({
+      filter: enabledOnly ? "enabled = true" : undefined,
+      sort: "slug",
+    });
+  }
+
+  async getWatchlistRule(id: string): Promise<WatchlistRuleRecord | null> {
+    try {
+      return await this.pb.collection(COLLECTIONS.watchlistRules).getOne<WatchlistRuleRecord>(id);
+    } catch (err) {
+      if (isNotFoundError(err)) return null;
+      throw err;
+    }
+  }
+
+  async createWatchlistRule(input: Omit<WatchlistRuleRecord, "id">): Promise<WatchlistRuleRecord> {
+    return this.pb.collection(COLLECTIONS.watchlistRules).create<WatchlistRuleRecord>(input);
+  }
+
+  async updateWatchlistRule(
+    id: string,
+    patch: Partial<Omit<WatchlistRuleRecord, "id">>,
+  ): Promise<WatchlistRuleRecord> {
+    return this.pb.collection(COLLECTIONS.watchlistRules).update<WatchlistRuleRecord>(id, patch);
+  }
+
+  async deleteWatchlistRule(id: string): Promise<void> {
+    await this.pb.collection(COLLECTIONS.watchlistRules).delete(id);
+  }
+
+  async getActiveTasteProfile(): Promise<TasteProfileRecord | null> {
+    try {
+      return await this.pb
+        .collection(COLLECTIONS.tasteProfile)
+        .getFirstListItem<TasteProfileRecord>("is_active = true", { sort: "-version" });
+    } catch (err) {
+      if (isNotFoundError(err)) return null;
+      throw err;
+    }
+  }
+
+  async listTasteProfiles(): Promise<TasteProfileRecord[]> {
+    return this.pb
+      .collection(COLLECTIONS.tasteProfile)
+      .getFullList<TasteProfileRecord>({ sort: "-version" });
+  }
+
+  async createTasteProfileVersion(
+    input: Omit<TasteProfileRecord, "id" | "version" | "is_active" | "created">,
+  ): Promise<TasteProfileRecord> {
+    const existing = await this.listTasteProfiles();
+    const nextVersion = (existing[0]?.version ?? 0) + 1;
+    for (const row of existing) {
+      if (row.is_active) {
+        await this.pb.collection(COLLECTIONS.tasteProfile).update(row.id, { is_active: false });
+      }
+    }
+    return this.pb.collection(COLLECTIONS.tasteProfile).create<TasteProfileRecord>({
+      ...input,
+      version: nextVersion,
+      is_active: true,
+    });
+  }
+
+  async getBriefByDate(briefDate: string): Promise<BriefRecord | null> {
+    try {
+      return await this.pb
+        .collection(COLLECTIONS.briefs)
+        .getFirstListItem<BriefRecord>(`brief_date = "${escapeFilterValue(briefDate)}"`);
+    } catch (err) {
+      if (isNotFoundError(err)) return null;
+      throw err;
+    }
+  }
+
+  async listBriefs(limit = 14): Promise<BriefRecord[]> {
+    const result = await this.pb
+      .collection(COLLECTIONS.briefs)
+      .getList<BriefRecord>(1, limit, { sort: "-brief_date" });
+    return result.items;
+  }
+
+  async upsertBrief(input: Omit<BriefRecord, "id" | "updated">): Promise<BriefRecord> {
+    const existing = await this.getBriefByDate(input.brief_date);
+    if (existing) {
+      return this.pb.collection(COLLECTIONS.briefs).update<BriefRecord>(existing.id, input);
+    }
+    return this.pb.collection(COLLECTIONS.briefs).create<BriefRecord>(input);
+  }
+
+  async getRunningSession(): Promise<SessionRecord | null> {
+    try {
+      return await this.pb
+        .collection(COLLECTIONS.sessions)
+        .getFirstListItem<SessionRecord>('status = "running"', { sort: "-started_at" });
+    } catch (err) {
+      if (isNotFoundError(err)) return null;
+      throw err;
+    }
+  }
+
+  async getSession(id: string): Promise<SessionRecord | null> {
+    try {
+      return await this.pb.collection(COLLECTIONS.sessions).getOne<SessionRecord>(id);
+    } catch (err) {
+      if (isNotFoundError(err)) return null;
+      throw err;
+    }
+  }
+
+  async listSessions(limit = 20): Promise<SessionRecord[]> {
+    const result = await this.pb
+      .collection(COLLECTIONS.sessions)
+      .getList<SessionRecord>(1, limit, { sort: "-started_at" });
+    return result.items;
+  }
+
+  async createSession(input: Omit<SessionRecord, "id">): Promise<SessionRecord> {
+    if (input.status === "running") {
+      const running = await this.getRunningSession();
+      if (running) {
+        throw new Error(`Single-browser lock active: session ${running.id} is already running.`);
+      }
+    }
+    return this.pb.collection(COLLECTIONS.sessions).create<SessionRecord>(input);
+  }
+
+  async updateSession(
+    id: string,
+    patch: Partial<Omit<SessionRecord, "id">>,
+  ): Promise<SessionRecord> {
+    return this.pb.collection(COLLECTIONS.sessions).update<SessionRecord>(id, patch);
+  }
+
+  async reconcileStaleRunningSessions(): Promise<number> {
+    const running = await this.pb.collection(COLLECTIONS.sessions).getFullList<SessionRecord>({
+      filter: 'status = "running"',
+    });
+    const endedAt = new Date().toISOString();
+    for (const session of running) {
+      await this.pb.collection(COLLECTIONS.sessions).update(session.id, {
+        status: "failed",
+        ended_at: endedAt,
+        error_message: session.error_message || "Reconciled stale running session after restart.",
+      });
+    }
+    return running.length;
+  }
+
+  async getActiveParserMapping(endpoint: TargetEndpoint): Promise<ParserMappingRecord | null> {
+    try {
+      return await this.pb
+        .collection(COLLECTIONS.parserMappings)
+        .getFirstListItem<ParserMappingRecord>(
+          `target_endpoint = "${escapeFilterValue(endpoint)}" && is_active = true`,
+          { sort: "-version" },
+        );
+    } catch (err) {
+      if (isNotFoundError(err)) return null;
+      throw err;
+    }
+  }
+
+  async listParserMappings(endpoint?: TargetEndpoint): Promise<ParserMappingRecord[]> {
+    return this.pb.collection(COLLECTIONS.parserMappings).getFullList<ParserMappingRecord>({
+      filter: endpoint ? `target_endpoint = "${escapeFilterValue(endpoint)}"` : undefined,
+      sort: "-version",
+    });
+  }
+
+  async promoteParserMapping(
+    input: Omit<ParserMappingRecord, "id" | "version" | "is_active" | "created">,
+  ): Promise<ParserMappingRecord> {
+    const existing = await this.listParserMappings(input.target_endpoint);
+    const nextVersion = (existing[0]?.version ?? 0) + 1;
+    for (const row of existing) {
+      if (row.is_active) {
+        await this.pb.collection(COLLECTIONS.parserMappings).update(row.id, { is_active: false });
+      }
+    }
+    return this.pb.collection(COLLECTIONS.parserMappings).create<ParserMappingRecord>({
+      ...input,
+      version: nextVersion,
+      is_active: true,
+    });
+  }
+
+  async recordUsage(input: Omit<UsageLogRecord, "id" | "created">): Promise<UsageLogRecord> {
+    return this.pb.collection(COLLECTIONS.usageLogs).create<UsageLogRecord>(input);
+  }
+
+  async listUsageLogs(sinceIso?: string): Promise<UsageLogRecord[]> {
+    return this.pb.collection(COLLECTIONS.usageLogs).getFullList<UsageLogRecord>({
+      filter: sinceIso ? `created >= "${escapeFilterValue(sinceIso)}"` : undefined,
+      sort: "created",
+    });
+  }
+
+  /**
+   * Enforces Hard Invariant #7:
+   * - Never deletes `pinned == true` posts.
+   * - Never deletes unpinned posts with unaudited actionable feedback
+   *   (`feedback == "down"` or non-empty `user_note` while `feedback_audited == false`).
+   * - Never prunes `usage_logs`.
+   */
+  async pruneExpiredData(
+    nowIso: string,
+    postTtlDays: number,
+    seenTtlDays: number,
+  ): Promise<PruneResult> {
+    const nowMs = Date.parse(nowIso);
+    const postCutoffIso = new Date(nowMs - postTtlDays * 86_400_000).toISOString();
+    const seenCutoffIso = new Date(nowMs - seenTtlDays * 86_400_000).toISOString();
+
+    const oldPosts = await this.pb.collection(COLLECTIONS.posts).getFullList<PostRecord>({
+      filter: `pinned = false && harvested_at < "${escapeFilterValue(postCutoffIso)}"`,
+    });
+
+    let postsDeleted = 0;
+    for (const post of oldPosts) {
+      const hasActionableFeedback =
+        post.feedback === "down" || (post.user_note !== null && post.user_note.trim().length > 0);
+      if (hasActionableFeedback && !post.feedback_audited) {
+        continue;
+      }
+      await this.pb.collection(COLLECTIONS.posts).delete(post.id);
+      postsDeleted += 1;
+    }
+
+    const oldSeen = await this.pb.collection(COLLECTIONS.seenItems).getFullList<SeenItemRecord>({
+      filter: `seen_at < "${escapeFilterValue(seenCutoffIso)}"`,
+    });
+
+    let seenItemsDeleted = 0;
+    for (const item of oldSeen) {
+      await this.pb.collection(COLLECTIONS.seenItems).delete(item.id);
+      seenItemsDeleted += 1;
+    }
+
+    return {
+      posts_deleted: postsDeleted,
+      seen_items_deleted: seenItemsDeleted,
+    };
+  }
+}

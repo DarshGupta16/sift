@@ -1,0 +1,138 @@
+import { describe, expect, test } from "bun:test";
+import { MemoryRepository } from "../memory-repository";
+import type { PostRecord } from "../types";
+
+function makePost(overrides: Partial<Omit<PostRecord, "id">>): Omit<PostRecord, "id"> {
+  return {
+    source: "x",
+    external_id: "ext_1",
+    url: "https://x.com/u/status/1",
+    author_handle: "u",
+    author_name: "U",
+    posted_at: "2026-11-01T00:00:00.000Z",
+    harvested_at: "2026-11-01T00:00:00.000Z",
+    session_id: null,
+    text: "Sample post",
+    is_thread: false,
+    thread_post_count: 1,
+    is_promoted: false,
+    quoted_text: null,
+    external_urls: [],
+    article_text: null,
+    article_status: "none",
+    score_status: "scored",
+    jev_model: "jev-latest",
+    relevance: 0.5,
+    substance_score: 1,
+    substance_confidence: 0.8,
+    substance_probs: { "0": 0.1, "1": 0.8, "2": 0.1 },
+    is_thread_prob: 0.1,
+    is_breaking_news: 0.1,
+    is_actionable_upcoming: 0.1,
+    watchlist_matches: [],
+    pinned: false,
+    feedback: "none",
+    user_note: null,
+    feedback_audited: false,
+    ...overrides,
+  };
+}
+
+describe("MemoryRepository invariants", () => {
+  test("enforces single-browser lock on running sessions", async () => {
+    const repo = new MemoryRepository();
+    await repo.createSession({
+      window_label: "morning",
+      status: "running",
+      feed_mode: "for_you",
+      post_cap: 50,
+      started_at: new Date().toISOString(),
+      ended_at: null,
+      posts_harvested: 0,
+      posts_scored: 0,
+      schema_drift_events: 0,
+      error_message: "",
+      drift_alert: false,
+    });
+
+    await expect(
+      repo.createSession({
+        window_label: "manual",
+        status: "running",
+        feed_mode: "for_you",
+        post_cap: 20,
+        started_at: new Date().toISOString(),
+        ended_at: null,
+        posts_harvested: 0,
+        posts_scored: 0,
+        schema_drift_events: 0,
+        error_message: "",
+        drift_alert: false,
+      }),
+    ).rejects.toThrow(/Single-browser lock/);
+
+    const reconciled = await repo.reconcileStaleRunningSessions();
+    expect(reconciled).toBe(1);
+    expect(await repo.getRunningSession()).toBeNull();
+  });
+
+  test("enforces Retention Invariant #7 and never prunes usage_logs", async () => {
+    const repo = new MemoryRepository();
+    const oldDate = "2026-11-01T00:00:00.000Z";
+    const nowDate = "2026-12-20T00:00:00.000Z";
+
+    const deletable = await repo.upsertPost(makePost({ external_id: "1", harvested_at: oldDate }));
+    const pinned = await repo.upsertPost(
+      makePost({ external_id: "2", harvested_at: oldDate, pinned: true }),
+    );
+    const unauditedDown = await repo.upsertPost(
+      makePost({
+        external_id: "3",
+        harvested_at: oldDate,
+        feedback: "down",
+        feedback_audited: false,
+      }),
+    );
+    const auditedDown = await repo.upsertPost(
+      makePost({
+        external_id: "4",
+        harvested_at: oldDate,
+        feedback: "down",
+        feedback_audited: true,
+      }),
+    );
+    const unauditedNote = await repo.upsertPost(
+      makePost({
+        external_id: "5",
+        harvested_at: oldDate,
+        user_note: "Too noisy",
+        feedback_audited: false,
+      }),
+    );
+
+    await repo.markSeen("x", "old_seen", oldDate);
+    await repo.markSeen("x", "fresh_seen", nowDate);
+    await repo.recordUsage({
+      session_id: null,
+      provider: "typesafe",
+      model: "jev-latest",
+      operation: "jev_post_score",
+      input_tokens: 100,
+      output_tokens: 0,
+      estimated_cost_usd: 0.0000042,
+    });
+
+    const result = await repo.pruneExpiredData(nowDate, 14, 30);
+    expect(result.posts_deleted).toBe(2);
+    expect(result.seen_items_deleted).toBe(1);
+
+    expect(await repo.getPost(deletable.id)).toBeNull();
+    expect(await repo.getPost(auditedDown.id)).toBeNull();
+    expect(await repo.getPost(pinned.id)).not.toBeNull();
+    expect(await repo.getPost(unauditedDown.id)).not.toBeNull();
+    expect(await repo.getPost(unauditedNote.id)).not.toBeNull();
+    expect(await repo.hasSeen("x", "old_seen")).toBe(false);
+    expect(await repo.hasSeen("x", "fresh_seen")).toBe(true);
+    expect(await repo.listUsageLogs()).toHaveLength(1);
+  });
+});

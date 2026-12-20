@@ -1,0 +1,20 @@
+{
+  "name": "sift",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "bun test packages/core",
+    "lint": "bunx biome lint .",
+    "format": "bunx biome format --write .",
+    "check": "bunx biome check .",
+    "typecheck": "bunx tsc --noEmit -p packages/core/tsconfig.json"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.3.15",
+    "typescript": "^5.8.3"
+  }
+}

@@ -1,0 +1,184 @@
+import { z } from "zod";
+import {
+  COMPILE_MODES,
+  FEED_MODES,
+  FEEDBACK_VALUES,
+  ONBOARDING_STEPS,
+  SOURCES,
+  TARGET_ENDPOINTS,
+  USAGE_TIMEFRAMES,
+  X_AUTH_STATUSES,
+} from "./constants";
+
+export const scheduleWindowSchema = z.object({
+  id: z.string().min(1).max(64),
+  label: z.string().min(1).max(64),
+  start_time: z.string().regex(/^\d{2}:\d{2}$/, "Expected HH:MM format"),
+  end_time: z.string().regex(/^\d{2}:\d{2}$/, "Expected HH:MM format"),
+  jitter_minutes: z.number().int().min(0).max(180),
+  enabled: z.boolean(),
+});
+
+export const kinematicsConfigSchema = z.object({
+  base_wpm: z.number().min(80).max(600),
+  wpm_jitter_ratio: z.number().min(0).max(0.6),
+  low_align_dwell_min_ms: z.number().int().min(100).max(5000),
+  low_align_dwell_max_ms: z.number().int().min(100).max(10000),
+  promoted_watchlist_max_dwell_ms: z.number().int().min(500).max(15000),
+  micro_scroll_step_min_px: z.number().int().min(20).max(600),
+  micro_scroll_step_max_px: z.number().int().min(20).max(1000),
+  micro_scroll_pause_min_ms: z.number().int().min(100).max(5000),
+  micro_scroll_pause_max_ms: z.number().int().min(100).max(10000),
+});
+
+export const modelPriceSchema = z.object({
+  input_per_1m_usd: z.number().min(0),
+  output_per_1m_usd: z.number().min(0),
+});
+
+export const modelPricingMapSchema = z.record(z.string().min(1), modelPriceSchema);
+
+export const parserMappingJsonSchema = z.object({
+  entries_path: z.string().min(1),
+  tweet_path: z.string().min(1),
+  id_path: z.string().min(1),
+  text_path: z.string().min(1),
+  note_text_path: z.string().optional(),
+  author_handle_path: z.string().min(1),
+  author_name_path: z.string().optional(),
+  posted_at_path: z.string().optional(),
+  is_promoted_path: z.string().optional(),
+  quoted_text_path: z.string().optional(),
+  quoted_note_text_path: z.string().optional(),
+  self_thread_path: z.string().optional(),
+  external_urls_path: z.string().optional(),
+  conversation_id_path: z.string().optional(),
+  in_reply_to_status_id_path: z.string().optional(),
+});
+
+export const watchlistMatchSchema = z.object({
+  rule_id: z.string().min(1),
+  slug: z.string().min(1),
+  prob: z.number().min(0).max(1),
+});
+
+export const mainFocusItemSchema = z.object({
+  post_id: z.string().min(1),
+  category: z.string().min(1).max(60),
+  reason: z.string().min(1).max(240),
+});
+
+export const watchlistHighlightSchema = z.object({
+  post_id: z.string().min(1),
+  title: z.string().min(1).max(160),
+  deadline: z.string().nullable(),
+  signup_url: z.string().nullable(),
+});
+
+export const ingestPayloadSchema = z.object({
+  source: z.enum(SOURCES).default("x"),
+  external_id: z.string().min(1),
+  url: z.string().url(),
+  author_handle: z.string().min(1),
+  author_name: z.string().default(""),
+  posted_at: z.string().optional(),
+  text: z.string().min(1),
+  is_thread: z.boolean().default(false),
+  thread_post_count: z.number().int().min(1).default(1),
+  is_promoted: z.boolean().default(false),
+  quoted_text: z.string().nullable().default(null),
+  external_urls: z.array(z.string().url()).default([]),
+  feedback: z.enum(FEEDBACK_VALUES).optional(),
+  user_note: z.string().nullable().optional(),
+  pinned: z.boolean().optional(),
+});
+
+export const onboardingCredentialsSchema = z.object({
+  timezone: z.string().min(1).optional(),
+  typesafe_api_key: z.string().optional(),
+  jev_model: z.string().min(1).optional(),
+  llm_base_url: z.string().url().optional(),
+  llm_api_key: z.string().optional(),
+  llm_strong_model: z.string().min(1).optional(),
+  llm_audit_model: z.string().min(1).optional(),
+  llm_audit_base_url: z.string().optional(),
+  llm_audit_api_key: z.string().optional(),
+});
+
+export const watchlistCreateSchema = z.object({
+  user_intent: z.string().min(3).max(500),
+  threshold: z.number().min(0.1).max(0.99).default(0.7),
+  require_upcoming: z.boolean().default(false),
+  enabled: z.boolean().default(true),
+});
+
+export const watchlistPatchSchema = z.object({
+  user_intent: z.string().min(3).max(500).optional(),
+  jev_instructions: z.string().min(3).max(1000).optional(),
+  criteria_true: z.string().min(1).max(500).optional(),
+  criteria_false: z.string().min(1).max(500).optional(),
+  threshold: z.number().min(0.1).max(0.99).optional(),
+  require_upcoming: z.boolean().optional(),
+  enabled: z.boolean().optional(),
+});
+
+export const postPatchSchema = z.object({
+  pinned: z.boolean().optional(),
+  feedback: z.enum(FEEDBACK_VALUES).optional(),
+  user_note: z.string().max(2000).nullable().optional(),
+});
+
+export const settingsPatchSchema = z.object({
+  schedule_windows: z.array(scheduleWindowSchema).optional(),
+  feed_mode: z.enum(FEED_MODES).optional(),
+  session_post_cap: z.number().int().min(5).max(500).optional(),
+  session_timeout_min: z.number().int().min(5).max(120).optional(),
+  default_relevance_threshold: z.number().min(0).max(1).optional(),
+  curated_feed_limit: z.number().int().min(5).max(200).optional(),
+  post_ttl_days: z.number().int().min(1).max(365).optional(),
+  seen_ttl_days: z.number().int().min(1).max(365).optional(),
+  timezone: z.string().min(1).optional(),
+  onboarding_completed: z.boolean().optional(),
+  onboarding_step: z.enum(ONBOARDING_STEPS).optional(),
+  x_auth_status: z.enum(X_AUTH_STATUSES).optional(),
+  kinematics_config: kinematicsConfigSchema.optional(),
+  jev_model: z.string().min(1).optional(),
+  llm_audit_model: z.string().min(1).optional(),
+  llm_strong_model: z.string().min(1).optional(),
+  llm_base_url: z.string().url().optional(),
+  llm_audit_base_url: z.string().optional(),
+  model_pricing: modelPricingMapSchema.optional(),
+});
+
+export const usageTimeframeSchema = z.enum(USAGE_TIMEFRAMES);
+export const targetEndpointSchema = z.enum(TARGET_ENDPOINTS);
+export const compileModeSchema = z.enum(COMPILE_MODES);
+
+// LLM structured output schemas
+export const llmProfileOutputSchema = z.object({
+  human_summary: z.string().min(10),
+  telegraphic_instructions: z.string().min(10),
+  audit_diff_note: z.string().default(""),
+});
+
+export const llmAuditGateOutputSchema = z.object({
+  should_update: z.boolean(),
+  rationale: z.string().min(1),
+});
+
+export const llmWatchlistCompileOutputSchema = z.object({
+  jev_instructions: z.string().min(5),
+  criteria_true: z.string().min(3),
+  criteria_false: z.string().min(3),
+});
+
+export const llmBriefOutputSchema = z.object({
+  main_focus: z.array(mainFocusItemSchema).max(10),
+  daily_summary_md: z.string().min(1),
+  watchlist_highlights: z.array(watchlistHighlightSchema).default([]),
+});
+
+export const llmDriftRepairOutputSchema = z.object({
+  mapping_json: parserMappingJsonSchema,
+  notes: z.string().default(""),
+});

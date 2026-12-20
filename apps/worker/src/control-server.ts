@@ -37,6 +37,7 @@ export function startControlServer(params: {
 
   const server = Bun.serve({
     port,
+    idleTimeout: 120,
     async fetch(req) {
       const url = new URL(req.url);
       const { pathname } = url;
@@ -98,12 +99,20 @@ export function startControlServer(params: {
 
           const controller = new AbortController();
           activeAbort = controller;
-          const result = await runBootstrapSession(repo, browser, controller.signal).finally(() => {
-            if (activeAbort === controller) {
-              activeAbort = null;
-            }
-          });
-          return json(result);
+          void runBootstrapSession(repo, browser, controller.signal)
+            .catch((err) => {
+              console.error(
+                "[control-server] bootstrap background error:",
+                err instanceof Error ? err.message : String(err),
+              );
+            })
+            .finally(() => {
+              if (activeAbort === controller) {
+                activeAbort = null;
+              }
+            });
+
+          return json({ ok: true, started: true }, 202);
         }
 
         if (req.method === "POST" && pathname === "/sessions/abort") {

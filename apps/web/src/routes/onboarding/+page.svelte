@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { FeedMode, ScheduleWindow } from "@sift/core";
-import { onMount } from "svelte";
+import { onDestroy, onMount } from "svelte";
 import { goto, invalidateAll } from "$app/navigation";
 import ApiCredentialsForm from "$lib/components/ApiCredentialsForm.svelte";
 import NoVncViewer from "$lib/components/NoVncViewer.svelte";
@@ -30,8 +30,70 @@ let feedMode = $state<FeedMode>("for_you");
 let postCap = $state(40);
 
 let busy = $state(false);
+let bootstrapRunning = $state(false);
 let statusMsg = $state("");
 let errorMsg = $state("");
+let bootstrapPollTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopBootstrapPolling() {
+  if (bootstrapPollTimer) {
+    clearInterval(bootstrapPollTimer);
+    bootstrapPollTimer = null;
+  }
+}
+
+async function refreshProfileFromServer(): Promise<boolean> {
+  const res = await fetch("/api/profile");
+  if (!res.ok) return false;
+  const body = (await res.json()) as {
+    active?: {
+      human_summary: string;
+      telegraphic_instructions: string;
+      audit_diff_note?: string;
+    } | null;
+  };
+  if (body.active) {
+    humanSummary = body.active.human_summary;
+    scoutInstructions = body.active.telegraphic_instructions;
+    return true;
+  }
+  return false;
+}
+
+function startBootstrapPolling() {
+  stopBootstrapPolling();
+  bootstrapRunning = true;
+  bootstrapPollTimer = setInterval(async () => {
+    try {
+      const healthRes = await fetch("/api/health");
+      if (!healthRes.ok) return;
+      const health = (await healthRes.json()) as {
+        worker?: { running_session_id?: string | null };
+      };
+      if (health.worker?.running_session_id) {
+        bootstrapRunning = true;
+        return;
+      }
+      stopBootstrapPolling();
+      bootstrapRunning = false;
+      const loaded = await refreshProfileFromServer();
+      await invalidateAll();
+      if (loaded) {
+        statusMsg =
+          "Bootstrap scrape finished. Review your draft profile below, edit if needed, and confirm.";
+      } else {
+        errorMsg =
+          "Bootstrap finished without generating a profile draft. Try the manual fallback below.";
+      }
+    } catch {
+      // Keep polling on transient network blips.
+    }
+  }, 2500);
+}
+
+onDestroy(() => {
+  stopBootstrapPolling();
+});
 
 $effect(() => {
   timezone = data.settings.timezone || "UTC";
@@ -54,6 +116,7 @@ onMount(() => {
 });
 
 async function goToStep(next: StepId) {
+  if (next !== "profile") stopBootstrapPolling();
   step = next;
   statusMsg = "";
   errorMsg = "";
@@ -113,9 +176,13 @@ async function startBootstrapScrape() {
     const body = (await res.json()) as { error?: string };
     if (!res.ok) {
       errorMsg = body.error || "Could not start bootstrap scrape.";
+      if (res.status === 409) {
+        startBootstrapPolling();
+      }
     } else {
       statusMsg =
-        "Bootstrap scrape started. Watch progress in the Browser tab or return here shortly.";
+        "Bootstrap scrape running. Watch the live browser below — your draft will populate automatically when done.";
+      startBootstrapPolling();
     }
   } finally {
     busy = false;
@@ -322,8 +389,8 @@ async function finish(runFirstSession: boolean) {
           <p class="text-sm" style="color: var(--sift-muted);">
             Read-only pass over up to ~150 Likes, Bookmarks, and Reposts to infer what you value.
           </p>
-          <button type="button" disabled={busy} onclick={startBootstrapScrape} class="sift-btn-secondary rounded px-4 py-2 text-sm">
-            Start Bootstrap Scrape
+          <button type="button" disabled={busy || bootstrapRunning} onclick={startBootstrapScrape} class="sift-btn-secondary rounded px-4 py-2 text-sm">
+            {bootstrapRunning ? "Scraping..." : "Start Bootstrap Scrape"}
           </button>
         </div>
 
@@ -344,6 +411,20 @@ async function finish(runFirstSession: boolean) {
             Compile Draft
           </button>
         </div>
+      </div>
+
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <p class="font-mono text-xs uppercase tracking-wider" style="color: var(--sift-muted);">
+            Live Browser View (read-only)
+          </p>
+          {#if bootstrapRunning}
+            <span class="font-mono text-xs" style="color: var(--sift-amber);">
+              Session running…
+            </span>
+          {/if}
+        </div>
+        <NoVncViewer viewOnly={true} heightClass="h-[420px]" />
       </div>
 
       <div class="space-y-4 border-t sift-rule pt-6">

@@ -5,11 +5,10 @@ import type { RequestHandler } from "./$types";
 export const POST: RequestHandler = async () => {
   try {
     const result = await workerClient.runBootstrap();
-    return json(result);
+    return json(result, { status: 202 });
   } catch (err) {
-    return json(
-      { ok: false, error: err instanceof Error ? err.message : "Failed to start bootstrap" },
-      { status: 409 },
-    );
+    const message = err instanceof Error ? err.message : "Failed to start bootstrap";
+    const status = message.toLowerCase().includes("already running") ? 409 : 502;
+    return json({ ok: false, error: message }, { status });
   }
 };

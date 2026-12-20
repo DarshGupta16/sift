@@ -160,6 +160,12 @@ export async function runBootstrapSession(
         telegraphic_instructions: compiled.telegraphic_instructions,
         sample_count: collected.length,
       };
+      await repo.createTasteProfileVersion({
+        human_summary: compiled.human_summary.trim(),
+        telegraphic_instructions: compiled.telegraphic_instructions.trim(),
+        compile_mode: "bootstrap",
+        audit_diff_note: `Bootstrap draft from ${collected.length} scraped X posts`,
+      });
     }
 
     session = await repo.updateSession(session.id, {

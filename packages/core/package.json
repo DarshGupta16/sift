@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./readability": "./src/readability.ts"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",

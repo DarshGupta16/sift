@@ -1,4 +1,5 @@
-import { fetchAndExtractArticle, type SiftRepository } from "@sift/core";
+import type { SiftRepository } from "@sift/core";
+import { fetchAndExtractArticle } from "@sift/core/readability";
 
 /**
  * Fetches `article_status === "pending"` external URLs via background HTTP +

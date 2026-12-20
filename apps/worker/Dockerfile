@@ -12,6 +12,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   websockify \
   novnc \
   procps \
+  libnspr4 \
+  libnss3 \
+  libdbus-1-3 \
+  libatk1.0-0 \
+  libatk-bridge2.0-0 \
+  libcups2 \
+  libdrm2 \
+  libxkbcommon0 \
+  libxcomposite1 \
+  libxdamage1 \
+  libxfixes3 \
+  libxrandr2 \
+  libgbm1 \
+  libasound2t64 \
+  libpango-1.0-0 \
+  libcairo2 \
+  libatspi2.0-0 \
+  fonts-liberation \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -22,8 +40,8 @@ COPY apps/web/package.json ./apps/web/package.json
 COPY apps/worker/package.json ./apps/worker/package.json
 
 RUN bun install --production --frozen-lockfile \
-  && bunx playwright install chromium --with-deps \
-  && rm -rf /var/lib/apt/lists/* /root/.bun/install/cache /tmp/*
+  && bun /app/apps/worker/node_modules/playwright/cli.js install chromium \
+  && rm -rf /ms-playwright/chromium_headless_shell-* /root/.bun/install/cache /tmp/*
 
 COPY packages/core ./packages/core
 COPY apps/worker ./apps/worker

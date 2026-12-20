@@ -29,33 +29,45 @@ Three decoupled services run inside Docker Compose over an internal bridge netwo
 
 | Service | Runtime / Stack | Responsibilities |
 | --- | --- | --- |
-| **Web Server** | TypeScript, SvelteKit (Node 22+) | Serves the local dashboard UI; exposes server API routes (including the `/api/ingest` v2 seam); proxies Jev/LLM calls server-side; proxies the `noVNC` WebSocket into the embedded **Browser** tab. |
-| **Harvester Worker** | TypeScript, Playwright (Node 22+), `Xvfb` + `x11vnc` + `websockify` + `noVNC` | Runs headed Chromium (`headless: false`) backed by a persistent user-data volume; executes scheduled and manual sessions; intercepts GraphQL responses; runs Jev scoring, background `@mozilla/readability` fetches, post-session Brief synthesis, nightly incremental audits, and TTL pruning. |
-| **Database** | PocketBase (exact version pinned) | Owns the embedded SQLite WAL database, single-writer serialization, realtime event stream, REST API, and Admin UI (`/_/`). |
+| **Web Server** | TypeScript, SvelteKit (Bun 1.5+, `@sveltejs/adapter-node`) | Serves the local dashboard UI (editorial reading-room theme with light/dark toggle) and 5-step onboarding wizard; exposes server API routes (including `/api/ingest` v2 seam and `/api/events` SSE relay from PocketBase realtime); encrypts/decrypts provider API keys; runs Jev/LLM calls server-side; proxies the `noVNC` WebSocket at `/api/novnc/ws`. |
+| **Harvester Worker** | TypeScript, Playwright (Bun 1.5+ on Microsoft Playwright base image), `Xvfb` + `fluxbox` + `x11vnc` + `websockify` + `noVNC` | Runs headed Chromium (`headless: false`) backed by a persistent user-data volume (`shm_size: "2gb"`); executes scheduled, manual, and bootstrap sessions; intercepts GraphQL responses; enforces two-layer `view_only` lock; runs Jev scoring, background `@mozilla/readability` fetches, post-session Brief synthesis, nightly incremental audits, and TTL pruning. |
+| **Database** | PocketBase `v0.40.6` (pinned) | Owns the embedded SQLite WAL database, single-writer serialization, realtime event stream, REST API, and Admin UI (`/_/`). Runs on the internal Docker bridge network with host bind `127.0.0.1:8090` only. All 9 collections set API rules to `null` (superuser-only). |
 
-All Web Server and Worker reads and writes pass through a single typed TypeScript repository module wrapping the PocketBase SDK. Neither service scatters raw PocketBase filter strings outside this seam.
+Workspace management, scripts, and offline tests use **Bun 1.5+** (`bun.lock`, `bun test`). All Web Server and Worker reads and writes pass through a single typed TypeScript repository module wrapping the PocketBase SDK. Neither service scatters raw PocketBase filter strings outside this seam.
 
 ---
 
 ## 4. Core Workflows
 
-### 4.1 Authentication & Embedded Browser (`noVNC`)
+### 4.1 First-Run Onboarding (5 Steps)
+
+On first launch, `/` redirects to `/onboarding` until `settings.onboarding_completed == true`. The worker's circadian scheduler stays paused until **all three** hold: `settings.onboarding_completed == true`, `settings.x_auth_status == "authenticated"`, and an active `taste_profile` row exists.
+
+1. **System, API Keys & Model Slots:** Displays live health checks (PocketBase, Harvester Worker, Chromium/`noVNC`), timezone selector (auto-detected from browser, governs circadian windows and `brief_date`), Jev API key input, LLM base URL + API key input, optional separate audit LLM base URL/key overrides, model IDs for both slots (`llm_audit_model`, `llm_strong_model`), and a **Test Connections** button. API keys are encrypted at rest in PocketBase `settings` using AES-256-GCM keyed by `SIFT_ENCRYPTION_KEY` from `.env` (with optional `.env` fallback).
+2. **Connect X Account (`noVNC` Auth):** Opens the embedded browser in interactive mode (`view_only = false`) and navigates to `https://x.com/i/flow/login`. The user logs in, finishes 2FA, and solves any captcha directly in the pane. Clicking **Verify Login** confirms the `auth_token` cookie and authenticated home timeline DOM, saves `x_auth_status = "authenticated"`, and releases interactive mode.
+3. **Taste Profile Bootstrap:** Offers the recommended read-only scrape (~150 items across Likes, Bookmarks, and Reposts, executed as a `sessions` row with `window_label = "bootstrap"` under the single-browser lock) or a manual plain-English description fallback for new/sparse accounts. `llm_strong_model` compiles `human_summary` and CNL `telegraphic_instructions` for user review, editing, and confirmation as version 1.
+4. **Starter Watchlist Rules *(Optional, Skippable)*:** Quick-add 0 or more Watchlist rules compiled immediately by `llm_strong_model`.
+5. **Schedule & Launch:** Toggle/edit the pre-seeded circadian windows, `feed_mode`, and `session_post_cap`, then choose **Finish & Run First Session** or **Finish & Wait for Schedule**.
+
+Onboarding intentionally excludes kinematics/WPM tuning, `parser_mappings`, `model_pricing`, TTL retention settings, and PocketBase Admin UI setup.
+
+### 4.2 Authentication & Embedded Browser (`noVNC`)
 
 Sift never clones host browser profiles or OS-encrypted cookies. Instead, headed Chromium maintains a genuine, long-lived profile inside a mounted Docker volume.
 
-* **Live Watch Mode:** Whenever a session holds the single-browser lock, the dashboard's **Browser** tab renders `noVNC` in `view_only` mode so the user watches Playwright scroll and expand threads without accidental cursor or wheel interference.
-* **Interactive Takeover:** When no session holds the lock—or when a run halts in `auth_required`—the **Browser** tab unlocks interactive control (`view_only = false`) so the user logs into `x.com`, completes 2FA, or solves captchas directly.
+* **Live Watch Mode:** Whenever a session holds the single-browser lock, the dashboard's **Browser** tab enforces `view_only` on two layers (`@novnc/novnc` client `viewOnly` option and worker-side `x11vnc -R viewonly`) so the user watches Playwright scroll and expand threads without accidental cursor or wheel interference.
+* **Interactive Takeover:** When no session holds the lock—or when a run halts in `auth_required`—the **Browser** tab unlocks interactive control (`view_only = false`, `x11vnc -R noviewonly`) so the user logs into `x.com`, completes 2FA, or solves captchas directly.
 
-### 4.2 Scheduling, Manual Runs & Stopping Rules
+### 4.3 Scheduling, Manual Runs & Stopping Rules
 
-* **Circadian Windows:** The worker reads `settings.schedule_windows` (pre-seeded with `morning`, `midday`, and `late_night`; freely editable, addable, and deletable) and schedules each enabled window with randomized jitter inside its configured range.
+* **Circadian Windows:** The worker reads `settings.schedule_windows` (pre-seeded with `morning`, `midday`, and `late_night`; freely editable, addable, and deletable) and schedules each enabled window in `settings.timezone` with deterministic daily randomized jitter inside its configured range. `settings.window_run_history` records the last local date each window ran so container restarts do not double-fire.
 * **Manual Trigger:** A **Run Now** button on the dashboard starts a session with `window_label = "manual"` and optional per-run overrides (`feed_mode`, `session_post_cap`). The button disables while any session holds the browser lock.
 * **Feed Targets:** Scrapes `For You` by default, with an optional `both` mode that appends a short `Following` pass.
 * **Stop Condition:** Every session terminates on whichever arrives first: `session_post_cap` unique unseen posts harvested, or `session_timeout_min` elapsed wall-clock time. The worker checks `seen_items` before scoring so resurfaced posts skip straight past Jev.
 
-### 4.3 Hybrid Extraction, Threads & External Articles
+### 4.4 Hybrid Extraction, Threads & External Articles
 
-1. **Viewport & GraphQL Interception:** Playwright executes human-paced scrolling and DOM clicks (`"Show more"`, thread status links) while passively intercepting X GraphQL responses (`HomeTimeline`, `TweetDetail`). A declarative JSON mapping in `parser_mappings` extracts structured fields (`external_id`, `author_handle`, `text`, `is_promoted`, `self_thread`, `quoted_text`, `external_urls`, timestamps).
+1. **Viewport & GraphQL Interception:** Playwright executes human-paced scrolling and DOM clicks (`"Show more"`, thread status links) while passively intercepting X GraphQL responses (`HomeTimeline`, `TweetDetail`, plus `Likes`, `Bookmarks`, and `UserTweets` during bootstrap). A declarative JSON mapping in `parser_mappings` extracts structured fields (`external_id`, `author_handle`, `text` including `note_tweet` long-form text, `is_promoted` via `promotedMetadata`, `self_thread`, `quoted_text`, `external_urls`, timestamps).
 2. **Long Posts & Self-Reply Threads:**
 * If a post displays `"Show more"`, Playwright clicks it before scoring so Jev sees the complete text.
 * When `(is_thread_prob >= 0.70 OR DOM/GraphQL self_thread cue)` **and** `relevance >= 0.60` (relaxed hook floor), Playwright opens the status view, walks consecutive posts matching `author_handle == root_author_handle` until hitting a different handle or X's reply divider, concatenates the chain into one `posts` row (`is_thread = true`, `thread_post_count = N`), executes one follow-up Jev pass over the combined text, and overwrites the preliminary scores.
@@ -63,7 +75,7 @@ Sift never clones host browser profiles or OS-encrypted cookies. Instead, headed
 
 3. **External Linked Articles:** Only after a post clears the active relevance threshold or triggers a Watchlist rule does the worker fetch its `external_urls` asynchronously via background HTTP + `@mozilla/readability` (`jsdom`). Playwright never navigates away from `x.com` to third-party domains.
 
-### 4.4 Behavioral & Dwell Contracts
+### 4.5 Behavioral & Dwell Contracts
 
 Dwell timing balances anti-bot realism against X's recommendation feedback loop:
 
@@ -75,7 +87,7 @@ Dwell timing balances anti-bot realism against X's recommendation feedback loop:
 
 ## 5. Jev Scoring Contract (`POST /v1/systemone`)
 
-Every scoring call sends **strictly text-only** inputs (`state` + `questions`). Sift performs zero image or video scoring passes in v1. One parallel `systemOne()` request evaluates **5 fixed questions plus 1 atomic `Noul` per enabled Watchlist rule**:
+Uses TypeSafe AI's official `@typesafe-ai/sdk` (`TypeSafeClient`, `noul`, `score`) against `https://api.typesafe.ai/v1/systemone`. Every scoring call sends **strictly text-only** inputs (`state` + `questions`). Sift performs zero image or video scoring passes in v1. One parallel `systemOne()` request evaluates **5 fixed questions plus 1 atomic `Noul` per enabled Watchlist rule**:
 
 | Question ID | Primitive | Captured Output | Purpose |
 | --- | --- | --- | --- |
@@ -94,7 +106,7 @@ Sift stores **every** returned Watchlist probability on the post so threshold ad
 
 ### 6.1 Provider-Agnostic Dual-Slot LLM Client
 
-An OpenAI-compatible client routes generative work across two user-configured model slots:
+An OpenAI-compatible client routes generative work across two user-configured model slots. By default, `llm_audit_model` shares the primary provider base URL and API key, with optional separate `llm_audit_base_url` and `llm_audit_api_key` overrides:
 
 * **`llm_audit_model` (cheap / fast):** Executes the Incremental Audit Gate.
 * **`llm_strong_model` (strong):** Executes Bootstrap/Full Profile Compilation, Incremental Profile Patching, Watchlist Rule Compilation, Post-Session Brief Synthesis, and Schema-Drift Repair.
@@ -113,29 +125,33 @@ Whenever the LLM writes or patches `taste_profile.telegraphic_instructions` or `
 
 ## 7. PocketBase Data Schema (9 Collections)
 
+All 9 collections set PocketBase API rules to `null` (superuser-only). The Web Server and Worker authenticate as `_superusers`.
+
 | Collection | Fields & Types | Rules & Notes |
 | --- | --- | --- |
-| **`posts`** | `source` (`"x"`), `external_id` (unique), `url`, `author_handle`, `author_name`, `posted_at`, `harvested_at`, `session_id` (rel → `sessions`), `text`, `is_thread` (bool), `thread_post_count` (int), `is_promoted` (bool), `quoted_text` (nullable), `external_urls` (JSON `string[]`), `article_text` (nullable), `article_status` (`"none"|"pending"|"ok"|"failed"`), `score_status` (`"unscored"|"scored"|"failed"`), `jev_model`, `relevance` (float), `substance_score` (float), `substance_confidence` (float), `substance_probs` (JSON), `is_thread_prob` (float), `is_breaking_news` (float), `is_actionable_upcoming` (float), `watchlist_matches` (JSON `{ rule_id, slug, prob }[]`), `pinned` (bool), `feedback` (`"none"|"up"|"down"`), `user_note` (nullable), `feedback_audited` (bool) | Commits per post during sessions. Retains below-threshold posts for Brief synthesis until TTL pruning. |
-| **`seen_items`** | `source` (`"x"`), `external_id` (unique), `seen_at` (date) | Lightweight deduplication tombstone retained for `seen_ttl_days` (default `30`). |
+| **`posts`** | `source` (`"x"`), `external_id`, `url`, `author_handle`, `author_name`, `posted_at`, `harvested_at`, `session_id` (rel → `sessions`), `text`, `is_thread` (bool), `thread_post_count` (int), `is_promoted` (bool), `quoted_text` (nullable), `external_urls` (JSON `string[]`), `article_text` (nullable), `article_status` (`"none"|"pending"|"ok"|"failed"`), `score_status` (`"unscored"|"scored"|"failed"`), `jev_model`, `relevance` (float), `substance_score` (float), `substance_confidence` (float), `substance_probs` (JSON), `is_thread_prob` (float), `is_breaking_news` (float), `is_actionable_upcoming` (float), `watchlist_matches` (JSON `{ rule_id, slug, prob }[]`), `pinned` (bool), `feedback` (`"none"|"up"|"down"`), `user_note` (nullable), `feedback_audited` (bool) | Composite unique index `(source, external_id)`. Commits per post during sessions. Retains below-threshold posts for Brief synthesis until TTL pruning. |
+| **`seen_items`** | `source` (`"x"`), `external_id`, `seen_at` (date) | Composite unique index `(source, external_id)`. Lightweight deduplication tombstone retained for `seen_ttl_days` (default `30`). |
 | **`watchlist_rules`** | `slug` (unique), `user_intent`, `jev_instructions` (CNL), `criteria_true`, `criteria_false`, `threshold` (float, default `0.70`), `require_upcoming` (bool), `enabled` (bool) | Compiled via `llm_strong_model` on create or intent edit. |
-| **`taste_profile`** | `version` (int), `is_active` (bool), `human_summary`, `telegraphic_instructions` (CNL), `compile_mode` (`"bootstrap"|"incremental"|"full"|"manual"`), `audit_diff_note`, `created` | Append-only versioning. Exactly one row holds `is_active == true`. |
+| **`taste_profile`** | `version` (int), `is_active` (bool), `human_summary`, `telegraphic_instructions` (CNL), `compile_mode` (`"bootstrap"|"incremental"|"full"|"manual"`), `audit_diff_note`, `created` | Append-only versioning. Once onboarding completes, exactly one row holds `is_active == true`. |
 | **`briefs`** | `brief_date` (`YYYY-MM-DD`, unique), `session_id` (rel → latest `sessions`), `main_focus` (JSON max 4: `{ post_id, category, reason }[]`), `daily_summary_md`, `watchlist_highlights` (JSON `{ post_id, title, deadline, signup_url }[]`), `corpus_count` (int), `updated` | Upserted after every completed session (and on manual regenerate) over that day's full post corpus. |
-| **`sessions`** | `window_label` (string), `status` (`"running"|"completed"|"auth_required"|"failed"|"aborted"`), `started_at`, `ended_at`, `posts_harvested`, `posts_scored`, `schema_drift_events`, `error_message` | Enforces single-browser lock: at most one row holds `status == "running"`. |
-| **`parser_mappings`** | `version` (int), `is_active` (bool), `target_endpoint` (`"HomeTimeline"|"TweetDetail"`), `mapping_json` (JSON), `repair_source` (`"seed"|"llm_auto"|"manual"`), `validated_sample_count`, `created` | Declarative field-extraction paths only. Never stores executable code. |
-| **`usage_logs`** | `created`, `session_id` (nullable rel → `sessions`), `provider`, `model`, `operation` (`"jev_post_score"|"jev_thread_rescore"|"llm_bootstrap_compile"|"llm_audit_gate"|"llm_incremental_patch"|"llm_full_compile"|"llm_digest_synthesis"|"llm_drift_repair"`), `input_tokens` (int), `output_tokens` (int), `estimated_cost_usd` (float) | Single source of truth for token and cost analytics. **Never auto-pruned.** Snapshots `estimated_cost_usd` at write time. |
-| **`settings`** | Singleton: `schedule_windows` (JSON `{ id, label, start_time, end_time, jitter_minutes, enabled }[]`), `feed_mode` (`"for_you"|"both"`), `session_post_cap`, `session_timeout_min`, `default_relevance_threshold` (`0.75`), `curated_feed_limit`, `post_ttl_days` (`14`), `seen_ttl_days` (`30`), `kinematics_config` (JSON), `jev_model`, `llm_audit_model`, `llm_strong_model`, `model_pricing` (JSON `{ [model_id]: { input_per_1m_usd, output_per_1m_usd } }`) | Pre-seeds default circadian windows and Jev pricing (`$0.042/1M` input, `$0` output). |
+| **`sessions`** | `window_label` (string), `status` (`"running"|"completed"|"auth_required"|"failed"|"aborted"`), `feed_mode`, `post_cap` (int), `started_at`, `ended_at`, `posts_harvested`, `posts_scored`, `schema_drift_events`, `error_message`, `drift_alert` (bool) | Enforces single-browser lock: at most one row holds `status == "running"`. |
+| **`parser_mappings`** | `version` (int), `is_active` (bool), `target_endpoint` (`"HomeTimeline"|"TweetDetail"|"Likes"|"Bookmarks"|"UserTweets"`), `mapping_json` (JSON), `repair_source` (`"seed"|"llm_auto"|"manual"`), `validated_sample_count`, `created` | At most one active row per `target_endpoint`. Declarative field-extraction paths only. Never stores executable code. |
+| **`usage_logs`** | `created`, `session_id` (nullable rel → `sessions`), `provider`, `model`, `operation` (`"jev_post_score"|"jev_thread_rescore"|"llm_bootstrap_compile"|"llm_audit_gate"|"llm_incremental_patch"|"llm_full_compile"|"llm_digest_synthesis"|"llm_drift_repair"|"llm_watchlist_compile"`), `input_tokens` (int), `output_tokens` (int), `estimated_cost_usd` (float) | Single source of truth for token and cost analytics. **Never auto-pruned.** Snapshots `estimated_cost_usd` at write time. |
+| **`settings`** | Singleton (`singleton_key = "default"`): `schedule_windows` (JSON `{ id, label, start_time, end_time, jitter_minutes, enabled }[]`), `window_run_history` (JSON `{ [window_id]: YYYY-MM-DD }`), `feed_mode` (`"for_you"|"both"`), `session_post_cap`, `session_timeout_min`, `default_relevance_threshold` (`0.75`), `curated_feed_limit`, `post_ttl_days` (`14`), `seen_ttl_days` (`30`), `timezone`, `onboarding_completed` (bool), `onboarding_step`, `x_auth_status` (`"unknown"|"authenticated"|"auth_required"`), `last_bootstrap_at`, `kinematics_config` (JSON), `jev_model`, `llm_audit_model`, `llm_strong_model`, `llm_base_url`, `llm_audit_base_url`, `typesafe_api_key_enc`, `llm_api_key_enc`, `llm_audit_api_key_enc`, `model_pricing` (JSON `{ [model_id]: { input_per_1m_usd, output_per_1m_usd } }`) | Pre-seeds default circadian windows and Jev pricing (`$0.042/1M` input, `$0` output). `*_enc` fields store AES-256-GCM ciphertext (`enc:v1:<iv>:<tag>:<ct>`) keyed by `SIFT_ENCRYPTION_KEY` in `.env` and are always masked on API reads. |
 
 ---
 
 ## 8. Dashboard Surfaces
 
+The dashboard uses an editorial, reading-room aesthetic (serif display headings, readable sans body copy, monospace metadata and metrics, warm paper light theme and deep ink dark theme) with a persistent **light/dark toggle**. Live updates arrive via `/api/events` (SSE relay from PocketBase realtime). Persistent banners appear across all pages for `auth_required` and `drift_alert` states.
+
 1. **Main Focus:** Top spotlight displaying up to **4 deduplicated standout posts** selected by the Brief synthesizer from the day's top relevance, breaking-news, and Watchlist candidates, each carrying a 1-line focus reason.
 2. **Daily Brief:** Clustered Markdown synthesis of the day's macro developments drawn from the full corpus (including below-threshold posts), paired with a manual **Regenerate Brief** action.
 3. **Watchlist / Radar:** Parallel lane surfacing all posts matching enabled Watchlist rules (including promoted posts clearly badged `Promoted`), plus extracted event titles, deadlines, and signup links.
 4. **Curated Feed:** Live-adjustable relevance threshold and item-count sliders operating purely on stored scores; per-post thumbs-up/down, inline user note input, and **Pin** toggle.
-5. **Browser Tab:** Embedded `noVNC` stream (`view_only` during active sessions, interactive when idle or `auth_required`), session status indicator, and **Run Now** manual trigger.
+5. **Browser Tab:** Embedded `noVNC` stream proxied at `/api/novnc/ws` (`view_only` during active sessions, interactive when idle or `auth_required`), session status indicator, and **Run Now** manual trigger.
 6. **Token & Cost Analytics:** Displays **Lifetime totals** (tokens and estimated USD) alongside a **single selectable timeframe toggle** (`Daily` | `Weekly` | `Monthly` — never rendering all timeframes simultaneously), plus breakdowns by `operation` and `model`.
-7. **Profile, Watchlist & Settings:** Review/edit `taste_profile`, trigger **Incremental** or **Full** recompilation, manage Watchlist rules, edit circadian windows, adjust `model_pricing`, and tune kinematics/caps.
+7. **Profile, Watchlist & Settings:** Review/edit `taste_profile`, trigger **Incremental** or **Full** recompilation, manage Watchlist rules, edit circadian windows, update encrypted provider API keys and model slots, adjust `model_pricing`, and tune kinematics/caps.
 
 ---
 

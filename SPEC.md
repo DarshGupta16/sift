@@ -25,13 +25,13 @@ Use one term per concept across code, schemas, and prompts:
 
 ## 3. System Topology
 
-Three decoupled services run inside Docker Compose over an internal bridge network:
+Two decoupled Docker services run inside Docker Compose over an internal bridge network (`app` co-locates the lightweight Web Server and PocketBase SQLite engine; `worker` isolates Chromium so browser crashes or restarts never disturb the database or dashboard):
 
-| Service | Runtime / Stack | Responsibilities |
+| Container / Component | Runtime / Stack | Responsibilities |
 | --- | --- | --- |
-| **Web Server** | TypeScript, SvelteKit (Bun 1.5+, `@sveltejs/adapter-node`) | Serves the local dashboard UI (editorial reading-room theme with light/dark toggle) and 5-step onboarding wizard; exposes server API routes (including `/api/ingest` v2 seam and `/api/events` SSE relay from PocketBase realtime); encrypts/decrypts provider API keys; runs Jev/LLM calls server-side; proxies the `noVNC` WebSocket at `/api/novnc/ws`. |
-| **Harvester Worker** | TypeScript, Playwright (Bun 1.5+ on Microsoft Playwright base image), `Xvfb` + `fluxbox` + `x11vnc` + `websockify` + `noVNC` | Runs headed Chromium (`headless: false`) backed by a persistent user-data volume (`shm_size: "2gb"`); executes scheduled, manual, and bootstrap sessions; intercepts GraphQL responses; enforces two-layer `view_only` lock; runs Jev scoring, background `@mozilla/readability` fetches, post-session Brief synthesis, nightly incremental audits, and TTL pruning. |
-| **Database** | PocketBase `v0.40.6` (pinned) | Owns the embedded SQLite WAL database, single-writer serialization, realtime event stream, REST API, and Admin UI (`/_/`). Runs on the internal Docker bridge network with host bind `127.0.0.1:8090` only. All 9 collections set API rules to `null` (superuser-only). |
+| **`app` — Web Server** | TypeScript, SvelteKit (Bun 1.5+, `@sveltejs/adapter-node`) | Serves the local dashboard UI (editorial reading-room theme with light/dark toggle) and 5-step onboarding wizard; exposes server API routes (including `/api/ingest` v2 seam and `/api/events` SSE relay from PocketBase realtime); encrypts/decrypts provider API keys; runs Jev/LLM calls server-side; proxies the `noVNC` WebSocket at `/api/novnc/ws`. |
+| **`app` — Database** | PocketBase `v0.40.6` (pinned) | Runs alongside the Web Server inside `app` (loopback `127.0.0.1:8090` on host only, reachable internally by `worker` at `http://app:8090`). Owns the embedded SQLite WAL database, single-writer serialization, realtime event stream, REST API, and Admin UI (`/_/`). All 9 collections set API rules to `null` (superuser-only). |
+| **`worker` — Harvester Worker** | TypeScript, Playwright Chromium-only (Bun 1.5+ on slim Debian/Bun base image), `Xvfb` + `fluxbox` + `x11vnc` + `websockify` + `noVNC` | Isolated container running headed Chromium (`headless: false`) backed by a persistent user-data volume (`shm_size: "2gb"`); executes scheduled, manual, and bootstrap sessions; intercepts GraphQL responses; enforces two-layer `view_only` lock; runs Jev scoring, background `@mozilla/readability` fetches, post-session Brief synthesis, nightly incremental audits, and TTL pruning. |
 
 Workspace management, scripts, and offline tests use **Bun 1.5+** (`bun.lock`, `bun test`). Linting and formatting use **Biome** (`biome.json`). All Web Server and Worker reads and writes pass through a single typed TypeScript repository module wrapping the PocketBase SDK. Neither service scatters raw PocketBase filter strings outside this seam.
 

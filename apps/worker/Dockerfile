@@ -1,9 +1,10 @@
-FROM mcr.microsoft.com/playwright:v1.52.0-noble
+FROM oven/bun:1.5-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-  unzip \
+  ca-certificates \
   curl \
   xvfb \
   fluxbox \
@@ -13,17 +14,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   procps \
   && rm -rf /var/lib/apt/lists/*
 
-RUN curl -fsSL https://bun.sh/install | bash -s "bun-v1.5.0"
-ENV PATH="/root/.bun/bin:${PATH}"
-
 WORKDIR /app
 
 COPY package.json bun.lock tsconfig.base.json ./
-COPY packages/core ./packages/core
+COPY packages/core/package.json ./packages/core/package.json
+COPY apps/web/package.json ./apps/web/package.json
 COPY apps/worker/package.json ./apps/worker/package.json
 
-RUN bun install --frozen-lockfile
+RUN bun install --production --frozen-lockfile \
+  && bunx playwright install chromium --with-deps \
+  && rm -rf /var/lib/apt/lists/* /root/.bun/install/cache /tmp/*
 
+COPY packages/core ./packages/core
 COPY apps/worker ./apps/worker
 
 RUN sed -i 's/\r$//' /app/apps/worker/entrypoint.sh \

@@ -45,7 +45,18 @@ async function callWorker<T>(
 export const workerClient = {
   async getStatus(): Promise<WorkerStatus> {
     try {
-      return await callWorker<WorkerStatus>("/status", { method: "GET" }, 4000);
+      const data = await callWorker<{
+        ok?: boolean;
+        browser_open?: boolean;
+        session_running?: boolean;
+        running_session_id?: string | null;
+      }>("/health", { method: "GET" }, 4000);
+      return {
+        ok: Boolean(data.ok),
+        browser_ready: Boolean(data.browser_open),
+        novnc_ready: Boolean(data.ok),
+        running_session_id: data.running_session_id ?? null,
+      };
     } catch (err) {
       return {
         ok: false,

@@ -1,24 +1,44 @@
 services:
-  pocketbase:
+  app:
     build:
-      context: ./pocketbase
+      context: .
+      dockerfile: apps/web/Dockerfile
     restart: unless-stopped
-    # Host loopback only; LAN access is intentionally disabled.
     ports:
+      - "${PUBLIC_PORT:-3000}:3000"
+      # Host loopback only for PocketBase Admin UI; LAN access is disabled.
       - "127.0.0.1:8090:8090"
     environment:
+      PB_URL: http://127.0.0.1:8090
       PB_ADMIN_EMAIL: ${PB_ADMIN_EMAIL}
       PB_ADMIN_PASSWORD: ${PB_ADMIN_PASSWORD}
+      SIFT_ENCRYPTION_KEY: ${SIFT_ENCRYPTION_KEY:-}
+      WORKER_CONTROL_URL: http://worker:4100
+      WORKER_NOVNC_WS_URL: ws://worker:6080
+      PORT: "3000"
       TZ: ${TZ:-UTC}
+      TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
+      TYPESAFE_BASE_URL: ${TYPESAFE_BASE_URL:-https://api.typesafe.ai}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_AUDIT_BASE_URL: ${LLM_AUDIT_BASE_URL:-}
+      LLM_AUDIT_API_KEY: ${LLM_AUDIT_API_KEY:-}
+      DEFAULT_JEV_MODEL: ${DEFAULT_JEV_MODEL:-jev-latest}
+      DEFAULT_LLM_AUDIT_MODEL: ${DEFAULT_LLM_AUDIT_MODEL:-gpt-4o-mini}
+      DEFAULT_LLM_STRONG_MODEL: ${DEFAULT_LLM_STRONG_MODEL:-gpt-4o}
     volumes:
       - pb_data:/pb/pb_data
     networks:
       - sift_net
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8090/api/health || exit 1"]
-      interval: 10s
+      test:
+        [
+          "CMD-SHELL",
+          "bun -e \"Promise.all([fetch('http://127.0.0.1:8090/api/health'),fetch('http://127.0.0.1:3000/onboarding')]).then(rs=>process.exit(rs.every(r=>r.ok)?0:1)).catch(()=>process.exit(1))\"",
+        ]
+      interval: 15s
       timeout: 5s
-      start_period: 10s
+      start_period: 20s
       retries: 5
 
   worker:
@@ -30,10 +50,10 @@ services:
     ipc: host
     init: true
     depends_on:
-      pocketbase:
+      app:
         condition: service_healthy
     environment:
-      PB_URL: http://pocketbase:8090
+      PB_URL: http://app:8090
       PB_ADMIN_EMAIL: ${PB_ADMIN_EMAIL}
       PB_ADMIN_PASSWORD: ${PB_ADMIN_PASSWORD}
       SIFT_ENCRYPTION_KEY: ${SIFT_ENCRYPTION_KEY:-}
@@ -60,46 +80,7 @@ services:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:${WORKER_INTERNAL_PORT:-4100}/health || exit 1"]
       interval: 15s
       timeout: 5s
-      start_period: 20s
-      retries: 5
-
-  web:
-    build:
-      context: .
-      dockerfile: apps/web/Dockerfile
-    restart: unless-stopped
-    ports:
-      - "${PUBLIC_PORT:-3000}:3000"
-    depends_on:
-      pocketbase:
-        condition: service_healthy
-      worker:
-        condition: service_started
-    environment:
-      PB_URL: http://pocketbase:8090
-      PB_ADMIN_EMAIL: ${PB_ADMIN_EMAIL}
-      PB_ADMIN_PASSWORD: ${PB_ADMIN_PASSWORD}
-      SIFT_ENCRYPTION_KEY: ${SIFT_ENCRYPTION_KEY:-}
-      WORKER_CONTROL_URL: http://worker:4100
-      WORKER_NOVNC_WS_URL: ws://worker:6080
-      PORT: "3000"
-      TZ: ${TZ:-UTC}
-      TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
-      TYPESAFE_BASE_URL: ${TYPESAFE_BASE_URL:-https://api.typesafe.ai}
-      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_AUDIT_BASE_URL: ${LLM_AUDIT_BASE_URL:-}
-      LLM_AUDIT_API_KEY: ${LLM_AUDIT_API_KEY:-}
-      DEFAULT_JEV_MODEL: ${DEFAULT_JEV_MODEL:-jev-latest}
-      DEFAULT_LLM_AUDIT_MODEL: ${DEFAULT_LLM_AUDIT_MODEL:-gpt-4o-mini}
-      DEFAULT_LLM_STRONG_MODEL: ${DEFAULT_LLM_STRONG_MODEL:-gpt-4o}
-    networks:
-      - sift_net
-    healthcheck:
-      test: ["CMD-SHELL", "bun -e \"fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
-      interval: 15s
-      timeout: 5s
-      start_period: 15s
+      start_period: 25s
       retries: 5
 
 volumes:

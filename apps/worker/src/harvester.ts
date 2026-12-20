@@ -245,7 +245,11 @@ export async function runHarvestSession(
     for (const pass of passes) {
       if (pass === "following") {
         const followingTab = page.locator('[role="tab"]:has-text("Following")').first();
-        if (await followingTab.isVisible({ timeout: 2000 }).catch(() => false)) {
+        const followingVisible = await followingTab
+          .waitFor({ state: "visible", timeout: 2000 })
+          .then(() => true)
+          .catch(() => false);
+        if (followingVisible) {
           await followingTab.click().catch(() => undefined);
           await sleepMs(1200, options.signal);
         }

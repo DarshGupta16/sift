@@ -87,12 +87,17 @@ async function verifyLogin() {
   statusMsg = "";
   try {
     const res = await fetch("/api/browser/verify-auth", { method: "POST" });
-    const body = (await res.json()) as { authenticated?: boolean; error?: string };
+    const body = (await res.json()) as {
+      authenticated?: boolean;
+      reason?: string;
+      error?: string;
+    };
     if (body.authenticated) {
       statusMsg = "Authenticated with X. You can continue.";
       await invalidateAll();
     } else {
-      errorMsg = body.error || "Login not detected yet. Complete sign-in and try again.";
+      errorMsg =
+        body.reason || body.error || "Login not detected yet. Complete sign-in and try again.";
     }
   } finally {
     busy = false;

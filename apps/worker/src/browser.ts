@@ -121,6 +121,8 @@ export class BrowserManager {
         "--disable-dev-shm-usage",
         "--no-first-run",
         "--no-default-browser-check",
+        "--password-store=basic",
+        "--use-mock-keychain",
         "--window-size=1440,900",
         "--window-position=0,0",
         "https://x.com/i/flow/login",
@@ -174,10 +176,12 @@ export class BrowserManager {
       return { authenticated: false, reason: wall };
     }
 
+    // Wait for X's React timeline to hydrate; locator.isVisible() ignores timeout and returns immediately.
     const primaryVisible = await page
-      .locator('[data-testid="primaryColumn"]')
+      .locator('[data-testid="primaryColumn"], [data-testid="AppTabBar_Home_Link"]')
       .first()
-      .isVisible({ timeout: 10000 })
+      .waitFor({ state: "visible", timeout: 15000 })
+      .then(() => true)
       .catch(() => false);
 
     if (!primaryVisible) {

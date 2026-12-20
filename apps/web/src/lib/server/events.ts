@@ -1,5 +1,11 @@
 import { COLLECTIONS } from "@sift/core";
+import { EventSource } from "eventsource";
 import { getPocketBaseClient } from "./repo";
+
+// Bun does not expose a global EventSource, which PocketBase SDK realtime requires.
+if (typeof globalThis.EventSource === "undefined") {
+  globalThis.EventSource = EventSource as unknown as typeof globalThis.EventSource;
+}
 
 export interface SseEventMessage {
   collection: string;

@@ -73,6 +73,17 @@ export type XAuthStatus = (typeof X_AUTH_STATUSES)[number];
 export const USAGE_TIMEFRAMES = ["daily", "weekly", "monthly"] as const;
 export type UsageTimeframe = (typeof USAGE_TIMEFRAMES)[number];
 
+export const REASONING_EFFORTS = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+
 export const THREAD_PROB_TRIGGER = 0.7;
 export const THREAD_RELEVANCE_FLOOR = 0.6;
 export const UPCOMING_THRESHOLD = 0.6;

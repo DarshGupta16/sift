@@ -79,6 +79,8 @@ export function createDefaultSettings(timezone = "UTC"): Omit<SettingsRecord, "i
     jev_model: DEFAULT_JEV_MODEL,
     llm_audit_model: "gpt-4o-mini",
     llm_strong_model: "gpt-4o",
+    llm_audit_reasoning_effort: "",
+    llm_strong_reasoning_effort: "",
     llm_base_url: DEFAULT_LLM_BASE_URL,
     llm_audit_base_url: "",
     typesafe_api_key_enc: "",

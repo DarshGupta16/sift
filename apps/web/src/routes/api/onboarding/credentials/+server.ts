@@ -1,9 +1,11 @@
-import { encryptSecret } from "@sift/core";
+import { encryptSecret, REASONING_EFFORTS } from "@sift/core";
 import { json } from "@sveltejs/kit";
 import { z } from "zod";
 import { getMaskedCredentials, hasEncryptionKey } from "$lib/server/credentials";
 import { getRepo } from "$lib/server/repo";
 import type { RequestHandler } from "./$types";
+
+const reasoningEffortSchema = z.union([z.enum(REASONING_EFFORTS), z.literal("")]);
 
 const credentialsSchema = z.object({
   typesafe_api_key: z.string().optional(),
@@ -12,6 +14,8 @@ const credentialsSchema = z.object({
   llm_api_key: z.string().optional(),
   llm_strong_model: z.string().min(1).optional(),
   llm_audit_model: z.string().min(1).optional(),
+  llm_strong_reasoning_effort: reasoningEffortSchema.optional(),
+  llm_audit_reasoning_effort: reasoningEffortSchema.optional(),
   llm_audit_base_url: z.union([z.string().url(), z.literal("")]).optional(),
   llm_audit_api_key: z.string().optional(),
 });
@@ -48,6 +52,12 @@ export const POST: RequestHandler = async ({ request }) => {
   if (input.llm_base_url) patch.llm_base_url = input.llm_base_url.replace(/\/+$/, "");
   if (input.llm_strong_model) patch.llm_strong_model = input.llm_strong_model.trim();
   if (input.llm_audit_model) patch.llm_audit_model = input.llm_audit_model.trim();
+  if (input.llm_strong_reasoning_effort !== undefined) {
+    patch.llm_strong_reasoning_effort = input.llm_strong_reasoning_effort;
+  }
+  if (input.llm_audit_reasoning_effort !== undefined) {
+    patch.llm_audit_reasoning_effort = input.llm_audit_reasoning_effort;
+  }
   if (input.llm_audit_base_url !== undefined) {
     patch.llm_audit_base_url = input.llm_audit_base_url.replace(/\/+$/, "");
   }

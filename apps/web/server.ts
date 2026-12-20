@@ -66,3 +66,6 @@ function shutdown() {
 
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
+process.on("unhandledRejection", (reason) => {
+  console.error("[sift-web] unhandledRejection:", reason);
+});

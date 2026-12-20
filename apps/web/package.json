@@ -12,6 +12,7 @@
   "dependencies": {
     "@novnc/novnc": "^1.5.0",
     "@sift/core": "workspace:*",
+    "eventsource": "^5.1.7",
     "marked": "^15.0.0",
     "pocketbase": "^0.26.0",
     "sanitize-html": "^2.14.0",

@@ -19,6 +19,8 @@ export interface CredentialEnv {
   DEFAULT_JEV_MODEL?: string;
   DEFAULT_LLM_AUDIT_MODEL?: string;
   DEFAULT_LLM_STRONG_MODEL?: string;
+  DEFAULT_LLM_AUDIT_REASONING_EFFORT?: string;
+  DEFAULT_LLM_STRONG_REASONING_EFFORT?: string;
 }
 
 function tryDecrypt(enc: string, key: string | undefined): string {
@@ -95,6 +97,10 @@ export function resolveCredentials(
     jevModel: settings.jev_model || env.DEFAULT_JEV_MODEL || DEFAULT_JEV_MODEL,
     llmAuditModel: settings.llm_audit_model || env.DEFAULT_LLM_AUDIT_MODEL || "gpt-4o-mini",
     llmStrongModel: settings.llm_strong_model || env.DEFAULT_LLM_STRONG_MODEL || "gpt-4o",
+    llmAuditReasoningEffort:
+      settings.llm_audit_reasoning_effort ?? env.DEFAULT_LLM_AUDIT_REASONING_EFFORT ?? "",
+    llmStrongReasoningEffort:
+      settings.llm_strong_reasoning_effort ?? env.DEFAULT_LLM_STRONG_REASONING_EFFORT ?? "",
   };
 }
 
@@ -131,5 +137,9 @@ export function getMaskedCredentialsStatus(
     jev_model: settings.jev_model || env.DEFAULT_JEV_MODEL || DEFAULT_JEV_MODEL,
     llm_audit_model: settings.llm_audit_model || env.DEFAULT_LLM_AUDIT_MODEL || "gpt-4o-mini",
     llm_strong_model: settings.llm_strong_model || env.DEFAULT_LLM_STRONG_MODEL || "gpt-4o",
+    llm_audit_reasoning_effort:
+      settings.llm_audit_reasoning_effort ?? env.DEFAULT_LLM_AUDIT_REASONING_EFFORT ?? "",
+    llm_strong_reasoning_effort:
+      settings.llm_strong_reasoning_effort ?? env.DEFAULT_LLM_STRONG_REASONING_EFFORT ?? "",
   };
 }

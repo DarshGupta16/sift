@@ -214,6 +214,8 @@ export interface SettingsRecord extends BaseRecord {
   jev_model: string;
   llm_audit_model: string;
   llm_strong_model: string;
+  llm_audit_reasoning_effort: string;
+  llm_strong_reasoning_effort: string;
   llm_base_url: string;
   llm_audit_base_url: string;
   typesafe_api_key_enc: string;
@@ -243,6 +245,8 @@ export interface ResolvedCredentials {
   jevModel: string;
   llmAuditModel: string;
   llmStrongModel: string;
+  llmAuditReasoningEffort: string;
+  llmStrongReasoningEffort: string;
 }
 
 export interface MaskedCredentialsStatus {
@@ -255,6 +259,8 @@ export interface MaskedCredentialsStatus {
   jev_model: string;
   llm_audit_model: string;
   llm_strong_model: string;
+  llm_audit_reasoning_effort: string;
+  llm_strong_reasoning_effort: string;
 }
 
 export interface ParsedTweet {

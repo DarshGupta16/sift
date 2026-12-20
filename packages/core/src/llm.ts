@@ -13,6 +13,7 @@ export interface LlmTransportRequest {
   messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
   temperature: number;
   jsonMode: boolean;
+  reasoningEffort?: string;
 }
 
 export interface LlmTransportResponse {
@@ -67,11 +68,18 @@ export const fetchLlmTransport: LlmTransport = async (req) => {
     headers.Authorization = `Bearer ${req.apiKey}`;
   }
 
+  const reasoningEffort = req.reasoningEffort?.trim() || "";
   const body: Record<string, unknown> = {
     model: req.model,
     messages: req.messages,
-    temperature: req.temperature,
   };
+  if (reasoningEffort) {
+    body.reasoning_effort = reasoningEffort;
+  }
+  // Reasoning models reject explicit `temperature` unless reasoning is disabled ("none").
+  if (!reasoningEffort || reasoningEffort === "none") {
+    body.temperature = req.temperature;
+  }
   if (req.jsonMode) {
     body.response_format = { type: "json_object" };
   }
@@ -125,18 +133,25 @@ export class LlmClient {
     this.transport = options.transport ?? fetchLlmTransport;
   }
 
-  private resolveSlot(slot: LlmSlot): { url: string; apiKey: string; model: string } {
+  private resolveSlot(slot: LlmSlot): {
+    url: string;
+    apiKey: string;
+    model: string;
+    reasoningEffort: string;
+  } {
     if (slot === "audit") {
       return {
         url: `${this.credentials.llmAuditBaseUrl.replace(/\/+$/, "")}/chat/completions`,
         apiKey: this.credentials.llmAuditApiKey,
         model: this.credentials.llmAuditModel,
+        reasoningEffort: this.credentials.llmAuditReasoningEffort,
       };
     }
     return {
       url: `${this.credentials.llmBaseUrl.replace(/\/+$/, "")}/chat/completions`,
       apiKey: this.credentials.llmApiKey,
       model: this.credentials.llmStrongModel,
+      reasoningEffort: this.credentials.llmStrongReasoningEffort,
     };
   }
 
@@ -175,6 +190,7 @@ export class LlmClient {
         messages,
         temperature: options.temperature ?? 0.2,
         jsonMode: true,
+        reasoningEffort: slotConfig.reasoningEffort,
       });
 
       await this.logCall(
@@ -241,6 +257,7 @@ export class LlmClient {
         ],
         temperature: 0,
         jsonMode: false,
+        reasoningEffort: slotConfig.reasoningEffort,
       });
       return { ok: true, model: slotConfig.model };
     } catch (err) {

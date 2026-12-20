@@ -4,6 +4,7 @@ import {
   FEED_MODES,
   FEEDBACK_VALUES,
   ONBOARDING_STEPS,
+  REASONING_EFFORTS,
   SOURCES,
   TARGET_ENDPOINTS,
   USAGE_TIMEFRAMES,
@@ -93,6 +94,8 @@ export const ingestPayloadSchema = z.object({
   pinned: z.boolean().optional(),
 });
 
+export const reasoningEffortSchema = z.union([z.enum(REASONING_EFFORTS), z.literal("")]);
+
 export const onboardingCredentialsSchema = z.object({
   timezone: z.string().min(1).optional(),
   typesafe_api_key: z.string().optional(),
@@ -101,6 +104,8 @@ export const onboardingCredentialsSchema = z.object({
   llm_api_key: z.string().optional(),
   llm_strong_model: z.string().min(1).optional(),
   llm_audit_model: z.string().min(1).optional(),
+  llm_strong_reasoning_effort: reasoningEffortSchema.optional(),
+  llm_audit_reasoning_effort: reasoningEffortSchema.optional(),
   llm_audit_base_url: z.string().optional(),
   llm_audit_api_key: z.string().optional(),
 });
@@ -145,6 +150,8 @@ export const settingsPatchSchema = z.object({
   jev_model: z.string().min(1).optional(),
   llm_audit_model: z.string().min(1).optional(),
   llm_strong_model: z.string().min(1).optional(),
+  llm_audit_reasoning_effort: reasoningEffortSchema.optional(),
+  llm_strong_reasoning_effort: reasoningEffortSchema.optional(),
   llm_base_url: z.string().url().optional(),
   llm_audit_base_url: z.string().optional(),
   model_pricing: modelPricingMapSchema.optional(),

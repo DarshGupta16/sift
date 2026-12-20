@@ -19,6 +19,8 @@ const CREDS: ResolvedCredentials = {
   jevModel: "jev-latest",
   llmAuditModel: "gpt-4o-mini",
   llmStrongModel: "gpt-4o",
+  llmAuditReasoningEffort: "low",
+  llmStrongReasoningEffort: "high",
 };
 
 describe("cnl & llm client", () => {
@@ -112,5 +114,44 @@ describe("cnl & llm client", () => {
     expect(calls).toBe(2);
     expect(checkCnlViolations(out.telegraphic_instructions).valid).toBe(true);
     expect(await repo.listUsageLogs()).toHaveLength(2);
+  });
+
+  test("LlmClient passes per-slot reasoningEffort to transport", async () => {
+    const repo = new MemoryRepository();
+    const seen: Array<{ model: string; effort?: string }> = [];
+
+    const client = new LlmClient({
+      credentials: CREDS,
+      repo,
+      pricing: DEFAULT_MODEL_PRICING,
+      transport: async (req) => {
+        seen.push({ model: req.model, effort: req.reasoningEffort });
+        return {
+          content: JSON.stringify({ should_update: false, rationale: "ok" }),
+          inputTokens: 10,
+          outputTokens: 5,
+        };
+      },
+    });
+
+    await client.callStructured({
+      slot: "audit",
+      operation: "llm_audit_gate",
+      system: "Check",
+      user: "Check",
+      schema: llmAuditGateOutputSchema,
+    });
+    await client.callStructured({
+      slot: "strong",
+      operation: "llm_audit_gate",
+      system: "Check",
+      user: "Check",
+      schema: llmAuditGateOutputSchema,
+    });
+
+    expect(seen).toEqual([
+      { model: "gpt-4o-mini", effort: "low" },
+      { model: "gpt-4o", effort: "high" },
+    ]);
   });
 });

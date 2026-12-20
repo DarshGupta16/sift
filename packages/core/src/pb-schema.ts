@@ -199,6 +199,8 @@ function buildCollectionDefs(sessionCollectionId: string): CollectionDef[] {
         { name: "jev_model", type: "text" },
         { name: "llm_audit_model", type: "text" },
         { name: "llm_strong_model", type: "text" },
+        { name: "llm_audit_reasoning_effort", type: "text" },
+        { name: "llm_strong_reasoning_effort", type: "text" },
         { name: "llm_base_url", type: "text" },
         { name: "llm_audit_base_url", type: "text" },
         { name: "typesafe_api_key_enc", type: "text" },
@@ -214,12 +216,18 @@ function buildCollectionDefs(sessionCollectionId: string): CollectionDef[] {
 async function upsertCollection(pb: PocketBase, def: CollectionDef): Promise<string> {
   try {
     const existing = await pb.collections.getOne(def.name);
+    const existingFields = Array.isArray(existing.fields) ? existing.fields : [];
+    const existingNames = new Set(
+      existingFields.map((f: Record<string, unknown>) => String(f.name ?? "")),
+    );
+    const missingFields = def.fields.filter((f) => !existingNames.has(String(f.name ?? "")));
     await pb.collections.update(existing.id, {
       listRule: null,
       viewRule: null,
       createRule: null,
       updateRule: null,
       deleteRule: null,
+      ...(missingFields.length > 0 ? { fields: [...existingFields, ...missingFields] } : {}),
       indexes: def.indexes ?? existing.indexes ?? [],
     });
     return existing.id;

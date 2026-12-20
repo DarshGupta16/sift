@@ -27,9 +27,22 @@ let llmBaseUrl = $state("");
 let llmApiKey = $state("");
 let llmStrongModel = $state("");
 let llmAuditModel = $state("");
+let llmStrongReasoningEffort = $state("");
+let llmAuditReasoningEffort = $state("");
 let showAuditOverride = $state(false);
 let llmAuditBaseUrl = $state("");
 let llmAuditApiKey = $state("");
+
+const reasoningEffortOptions = [
+  { value: "", label: "Provider default" },
+  { value: "none", label: "none (fastest / no reasoning)" },
+  { value: "minimal", label: "minimal" },
+  { value: "low", label: "low" },
+  { value: "medium", label: "medium" },
+  { value: "high", label: "high" },
+  { value: "xhigh", label: "xhigh" },
+  { value: "max", label: "max" },
+];
 
 let busy = $state(false);
 let errorMsg = $state("");
@@ -45,6 +58,8 @@ $effect(() => {
   llmBaseUrl = credentials.llm_base_url;
   llmStrongModel = credentials.llm_strong_model;
   llmAuditModel = credentials.llm_audit_model;
+  llmStrongReasoningEffort = credentials.llm_strong_reasoning_effort ?? "";
+  llmAuditReasoningEffort = credentials.llm_audit_reasoning_effort ?? "";
   llmAuditBaseUrl = credentials.llm_audit_base_url;
   if (credentials.llm_audit_base_url || credentials.llm_audit_api_key.configured) {
     showAuditOverride = true;
@@ -69,6 +84,8 @@ async function saveAndTest(e: SubmitEvent) {
         llm_api_key: llmApiKey || undefined,
         llm_strong_model: llmStrongModel.trim(),
         llm_audit_model: llmAuditModel.trim(),
+        llm_strong_reasoning_effort: llmStrongReasoningEffort,
+        llm_audit_reasoning_effort: llmAuditReasoningEffort,
         llm_audit_base_url: showAuditOverride ? llmAuditBaseUrl.trim() : "",
         llm_audit_api_key: showAuditOverride && llmAuditApiKey ? llmAuditApiKey : undefined,
       }),
@@ -196,7 +213,7 @@ async function saveAndTest(e: SubmitEvent) {
           type="text"
           bind:value={llmStrongModel}
           required
-          placeholder="gpt-4o"
+          placeholder="gpt-6-luna"
           class="sift-input w-full rounded px-3 py-2 text-sm font-mono"
         />
       </label>
@@ -209,9 +226,37 @@ async function saveAndTest(e: SubmitEvent) {
           type="text"
           bind:value={llmAuditModel}
           required
-          placeholder="gpt-4o-mini"
+          placeholder="gpt-6-luna"
           class="sift-input w-full rounded px-3 py-2 text-sm font-mono"
         />
+      </label>
+
+      <label class="block space-y-1">
+        <span class="text-xs font-mono uppercase tracking-wider" style="color: var(--sift-muted);">
+          Strong Reasoning Effort
+        </span>
+        <select
+          bind:value={llmStrongReasoningEffort}
+          class="sift-input w-full rounded px-3 py-2 text-sm font-mono"
+        >
+          {#each reasoningEffortOptions as opt}
+            <option value={opt.value}>{opt.label}</option>
+          {/each}
+        </select>
+      </label>
+
+      <label class="block space-y-1">
+        <span class="text-xs font-mono uppercase tracking-wider" style="color: var(--sift-muted);">
+          Audit Reasoning Effort
+        </span>
+        <select
+          bind:value={llmAuditReasoningEffort}
+          class="sift-input w-full rounded px-3 py-2 text-sm font-mono"
+        >
+          {#each reasoningEffortOptions as opt}
+            <option value={opt.value}>{opt.label}</option>
+          {/each}
+        </select>
       </label>
     </div>
 

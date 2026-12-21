@@ -41,9 +41,9 @@ function collectUnique(tweets: ParsedTweet[], seenIds: Set<string>, out: ParsedT
 }
 
 /**
- * Runs a read-only bootstrap scrape across `/i/bookmarks`, `/<handle>/likes`,
- * and `/<handle>` (`UserTweets`, up to ~150 items) under the single-browser lock,
- * then compiles a draft `taste_profile` via `llm_strong_model`.
+ * @arch-archetype worker
+ * @arch-summary Runs a read-only bootstrap scrape across Bookmarks, Likes, and UserTweets (up to 150 items) under the single-browser lock. Compiles a draft taste_profile via llm_strong_model for user review.
+ * @arch-assumes Caller holds SessionCoordinator lock and LLM client exists.
  */
 export async function runBootstrapSession(
   repo: SiftRepository,
@@ -54,11 +54,13 @@ export async function runBootstrapSession(
   session: SessionRecord;
   draft: { human_summary: string; telegraphic_instructions: string; sample_count: number } | null;
 }> {
+  // @arch-flow-step [AWAIT] Rejects bootstrap when another running session exists in PocketBase.
   const existing = await repo.getRunningSession();
   if (existing) {
     throw new Error(`Session ${existing.id} is already running.`);
   }
 
+  // @arch-flow-step [AWAIT] Resolves runtime LLM client, creates bootstrap session row, and locks x11vnc to view_only.
   const { settings, llm } = await resolveRuntimeClients(repo);
   let session = await repo.createSession({
     window_label: "bootstrap",

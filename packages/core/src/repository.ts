@@ -35,8 +35,9 @@ function isNotFoundError(err: unknown): boolean {
 }
 
 /**
- * Typed PocketBase adapter implementing `SiftRepository`.
- * This is the sole seam where PocketBase filter strings and SDK calls live.
+ * @arch-archetype repository
+ * @arch-summary Implements SiftRepository over PocketBase SDK as the sole seam for PocketBase filter strings and collection reads/writes. Enforces single-writer serialization, composite deduplication, and TTL pruning invariants.
+ * @arch-assumes PocketBase client authenticated as _superusers and schema verified via ensurePocketBaseSchema.
  */
 export class PocketBaseRepository implements SiftRepository {
   constructor(private readonly pb: PocketBase) {}

@@ -63,9 +63,9 @@ function toMaskedSecret(value: string, source: CredentialSource): MaskedSecret {
 }
 
 /**
- * Resolves live provider credentials from encrypted PocketBase settings
- * with fallback to environment variables. Audit LLM slot falls back to the
- * strong slot when omitted.
+ * @arch-archetype service
+ * @arch-summary Resolves live Jev and dual-slot LLM credentials from encrypted PocketBase settings with .env fallback. Falls back the audit LLM slot to the strong slot when omitted.
+ * @arch-assumes SettingsRecord holds AES-256-GCM ciphertexts encrypted with SIFT_ENCRYPTION_KEY.
  */
 export function resolveCredentials(
   settings: SettingsRecord,

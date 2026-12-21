@@ -21,16 +21,16 @@ export function isTransientOutageError(err: unknown): boolean {
 }
 
 /**
- * Scores any backlog of `score_status === "unscored"` posts via Jev.
- * Uses a bounded batch per pass so transient outages recover cleanly
- * without re-scraping `x.com`. Non-outage errors are capped at
- * `MAX_SCORER_RETRIES` before marking the post `score_status = "failed"`.
+ * @arch-archetype worker
+ * @arch-summary Re-scores bounded batches of unscored posts via Jev without re-scraping x.com. Halts immediately on 429/5xx transient outages and marks posts failed after MAX_SCORER_RETRIES non-outage errors.
+ * @arch-assumes Single worker process owns attemptCounts map; Jev client and active taste profile exist.
  */
 export async function runScorerRetryJob(
   repo: SiftRepository,
   batchSize = 20,
   maxAttempts = MAX_SCORER_RETRIES,
 ): Promise<{ scored: number; failed: number; markedFailed: number }> {
+  // @arch-flow-step [AWAIT] Fetches unscored post backlog, Jev client, active taste profile, and enabled Watchlist rules.
   const pending = await repo.listPosts({ score_status: "unscored", limit: batchSize });
   if (pending.length === 0) {
     return { scored: 0, failed: 0, markedFailed: 0 };
@@ -51,6 +51,7 @@ export async function runScorerRetryJob(
   let failed = 0;
   let markedFailed = 0;
 
+  // @arch-flow-step [AWAIT] Scores each pending post via Jev; aborts batch on transient 429/5xx or increments retry counter.
   for (const post of pending) {
     try {
       const result = await jev.scorePost({

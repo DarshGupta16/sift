@@ -89,7 +89,9 @@ export function getUtcRangeForLocalDate(
 }
 
 /**
- * Selects high-signal candidate posts for Daily Brief synthesis from the day's corpus.
+ * @arch-archetype service
+ * @arch-summary Ranks the day's post corpus by relevance, Watchlist matches, and breaking-news probability, returning the top candidates for Daily Brief synthesis.
+ * @arch-assumes Posts belong to the target brief_date window.
  */
 export function selectBriefCandidates(
   posts: PostRecord[],
@@ -111,10 +113,9 @@ export function selectBriefCandidates(
 }
 
 /**
- * Enforces Main Focus invariants:
- * - every `post_id` must exist in `validPostIds`
- * - deduplicated by `post_id`
- * - capped at `MAX_MAIN_FOCUS` (4)
+ * @arch-archetype service
+ * @arch-summary Deduplicates Main Focus items by post_id, drops unknown IDs, and caps output at MAX_MAIN_FOCUS (4).
+ * @arch-assumes validPostIds contains only persisted post IDs from the target date.
  */
 export function normalizeMainFocus(
   rawItems: MainFocusItem[],

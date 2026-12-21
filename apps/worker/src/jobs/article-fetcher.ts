@@ -4,9 +4,9 @@ import { fetchAndExtractArticle } from "@sift/core/readability";
 const MAX_EXTERNAL_URLS_PER_POST = 3;
 
 /**
- * Fetches `article_status === "pending"` external URLs via background HTTP +
- * `@mozilla/readability`. Tries up to 3 non-X URLs per post before marking
- * failed. Never navigates Playwright off `x.com` (Invariant #4).
+ * @arch-archetype worker
+ * @arch-summary Fetches pending external article URLs via background HTTP and @mozilla/readability without navigating Playwright off x.com. Tries up to 3 non-X URLs per post before marking article_status failed.
+ * @arch-assumes Posts with article_status pending have external_urls populated.
  */
 export async function runArticleFetcherJob(
   repo: SiftRepository,

@@ -30,7 +30,13 @@ async function connectPocketBase(pbUrl: string, email: string, password: string)
   throw new Error(`Failed to connect to PocketBase at ${pbUrl} after ${maxAttempts} attempts.`);
 }
 
+/**
+ * @arch-archetype worker
+ * @arch-summary Connects to PocketBase, reconciles stale sessions, and starts the control server, circadian scheduler, and background job timers. Retries PocketBase connection up to 20 times before throwing. Handles SIGTERM and SIGINT by stopping timers, aborting active sessions, and closing Chromium.
+ * @arch-assumes PocketBase superuser credentials exist in worker environment config.
+ */
 async function main() {
+  // @arch-flow-step [AWAIT] Loads worker config, connects to PocketBase, and reconciles any crashed running sessions to failed.
   const config = loadWorkerConfig();
   const pb = await connectPocketBase(config.pbUrl, config.pbAdminEmail, config.pbAdminPassword);
   const repo = new PocketBaseRepository(pb);
@@ -40,6 +46,7 @@ async function main() {
     console.log(`[worker] reconciled ${reconciled} stale running session(s) to failed.`);
   }
 
+  // @arch-flow-step Instantiates BrowserManager, SessionCoordinator, and starts the internal HTTP control server.
   const browser = new BrowserManager(config.chromeProfileDir, repo);
   const coordinator = new SessionCoordinator();
   const control = startControlServer({
@@ -50,15 +57,18 @@ async function main() {
     controlToken: config.workerControlToken,
   });
 
+  // @arch-flow-step Starts circadian scheduler loop; acquires single-browser lock before running scheduled harvest or nightly maintenance.
   const stopScheduler = startSchedulerLoop(repo, {
     isBusy: () => coordinator.isBusy(),
     onRunWindow: async (win) => {
+      // @arch-flow-step [LOCK] Attempts synchronous coordinator lock acquisition; returns false when another session holds the browser.
       const slot = coordinator.tryAcquire("scheduled");
       if (!slot) {
         return false;
       }
       let sessionCreated = false;
       try {
+        // @arch-flow-step [AWAIT] Executes bounded harvest session for the due circadian window and binds session ID to coordinator.
         console.log(`[scheduler] starting scheduled window "${win.label}" (${win.id})`);
         await runHarvestSession(repo, browser, {
           windowLabel: win.id,
@@ -76,6 +86,7 @@ async function main() {
         console.error(`[scheduler] scheduled window "${win.id}" error:`, err);
         return true;
       } finally {
+        // @arch-flow-step [LOCK] Releases coordinator lock after scheduled harvest completes or fails.
         coordinator.release(slot.controller);
       }
     },
@@ -85,6 +96,7 @@ async function main() {
     },
   });
 
+  // @arch-flow-step [SHARED STATE] Schedules 60s scorer-retry and 45s article-fetcher intervals with in-flight overlap guards.
   let scorerRetryRunning = false;
   const retryTimer = setInterval(() => {
     if (scorerRetryRunning) return;
@@ -107,6 +119,7 @@ async function main() {
       });
   }, 45_000);
 
+  // @arch-flow-step Registers SIGTERM/SIGINT shutdown handler to stop scheduler, clear timers, abort active session, and close Chromium.
   const shutdown = async () => {
     console.log("[worker] shutting down...");
     stopScheduler();

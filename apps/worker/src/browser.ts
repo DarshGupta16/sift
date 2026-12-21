@@ -52,7 +52,9 @@ export async function setViewOnly(enabled: boolean): Promise<void> {
 }
 
 /**
- * Manages the single persistent Chromium context inside `/data/chrome-profile`.
+ * @arch-archetype worker
+ * @arch-summary Manages the single persistent Chromium context and interactive login process inside the worker container. Enforces two-layer view_only locking via x11vnc and cleans stale profile lockfiles before launch. Falls back gracefully when x11vnc does not exist in local dev.
+ * @arch-assumes Callers hold SessionCoordinator lock before launching or closing pages.
  */
 export class BrowserManager {
   private context: BrowserContext | null = null;
@@ -93,10 +95,12 @@ export class BrowserManager {
   }
 
   async ensurePage(): Promise<Page> {
+    // @arch-flow-step Returns existing open Playwright page when context and page remain alive.
     if (this.context && this.page && !this.page.isClosed()) {
       return this.page;
     }
 
+    // @arch-flow-step [AWAIT] Terminates any interactive login process, clears Chromium lockfiles, and launches persistent headed context.
     await this.closeInteractive();
     removeStaleLocks(this.profileDir);
 

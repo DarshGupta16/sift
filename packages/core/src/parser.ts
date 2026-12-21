@@ -97,15 +97,18 @@ export interface ParseResult {
 }
 
 /**
- * Parses an intercepted X GraphQL JSON payload using a declarative `ParserMappingJson`.
- * Never executes dynamic code.
+ * @arch-archetype service
+ * @arch-summary Parses intercepted X GraphQL JSON payloads using declarative ParserMappingJson path expressions without executing dynamic code. Deduplicates extracted tweets by external_id and strips X-domain URLs from external_urls.
+ * @arch-assumes ParserMappingJson paths follow dot/wildcard notation supported by extractPathValues.
  */
 export function parseGraphqlPayload(payload: unknown, mapping: ParserMappingJson): ParseResult {
+  // @arch-flow-step Extracts top-level timeline entries from payload using mapping.entries_path.
   const entries = extractPathValues(payload, mapping.entries_path);
   const tweets: ParsedTweet[] = [];
   const seenIds = new Set<string>();
   let skippedCount = 0;
 
+  // @arch-flow-step Unwraps each entry (supporting TweetDetail nested items), deduplicates by ID, and maps fields into ParsedTweet.
   for (const entry of entries) {
     const tweetCandidates = extractPathValues(entry, mapping.tweet_path);
     // Also support TweetDetail `content.items.*.item.itemContent.tweet_results.result`

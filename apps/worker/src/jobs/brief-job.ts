@@ -9,8 +9,9 @@ import { resolveRuntimeClients } from "../credentials";
 export { getLocalDateString };
 
 /**
- * Synthesizes and upserts the Daily Brief for the local calendar date over
- * the full post corpus (including below-threshold posts).
+ * @arch-archetype worker
+ * @arch-summary Synthesizes and upserts the Daily Brief for the local calendar date over the full post corpus. Skips synthesis when LLM credentials remain unconfigured.
+ * @arch-assumes Settings timezone resolves to a valid IANA zone.
  */
 export async function runBriefJob(
   repo: SiftRepository,

@@ -20,7 +20,13 @@ const credentialsSchema = z.object({
   llm_audit_api_key: z.string().optional(),
 });
 
+/**
+ * @arch-archetype controller
+ * @arch-summary Validates provider URLs, model IDs, and API keys, encrypting non-empty secrets with AES-256-GCM before persisting to PocketBase settings. Returns masked credential previews on success.
+ * @arch-assumes SIFT_ENCRYPTION_KEY exists in environment when saving any new secret.
+ */
 export const POST: RequestHandler = async ({ request }) => {
+  // @arch-flow-step [AWAIT] Validates credentials payload with Zod and verifies SIFT_ENCRYPTION_KEY presence before encrypting secrets.
   const body = await request.json().catch(() => null);
   const parsed = credentialsSchema.safeParse(body);
   if (!parsed.success) {

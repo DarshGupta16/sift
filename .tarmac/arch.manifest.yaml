@@ -1,0 +1,340 @@
+version: 1
+hiddenByDefault:
+  - "**/.svelte-kit/**"
+  - "**/.github/**"
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+  - "**/*.d.ts"
+  - "**/node_modules/**"
+  - "packages/core/src/types.ts"
+  - "packages/core/src/constants.ts"
+  - "packages/core/src/schemas.ts"
+  - "packages/core/src/defaults.ts"
+  - "packages/core/src/default-mappings.ts"
+  - "packages/core/src/prompts.ts"
+  - "packages/core/src/index.ts"
+  - "apps/web/src/lib/format.ts"
+  - "apps/web/src/lib/markdown.ts"
+  - "apps/web/svelte.config.js"
+  - "apps/web/vite.config.ts"
+
+domains:
+  - id: worker-orchestration
+    label: Harvester Runtime & Browser Control
+    description: Worker entrypoint, HTTP control plane, single-browser SessionCoordinator mutex, Chromium/noVNC view_only lock, and circadian scheduler.
+    core:
+      - apps/worker/src/index.ts
+      - apps/worker/src/control-server.ts
+      - apps/worker/src/coordinator.ts
+      - apps/worker/src/browser.ts
+      - apps/worker/src/scheduler.ts
+    supporting:
+      - apps/worker/src/config.ts
+      - apps/worker/src/credentials.ts
+    pipelines:
+      - id: scheduled-session-dispatch
+        label: Scheduled Session Dispatch
+        description: Circadian window evaluation, single-browser lock acquisition, and bounded harvest launch.
+        tourId: tour-scheduled-session-dispatch
+        nodes:
+          - apps/worker/src/scheduler.ts#startSchedulerLoop
+          - apps/worker/src/coordinator.ts#SessionCoordinator
+          - apps/worker/src/browser.ts#BrowserManager
+          - apps/worker/src/harvester.ts#runHarvestSession
+      - id: manual-control-and-auth
+        label: Manual Control & Auth Takeover
+        description: Internal HTTP control plane routes for manual runs and interactive noVNC login takeover.
+        tourId: tour-manual-control-and-auth
+        nodes:
+          - apps/worker/src/control-server.ts#startControlServer
+          - apps/worker/src/coordinator.ts#SessionCoordinator
+          - apps/worker/src/browser.ts#BrowserManager
+
+  - id: harvest-pipeline
+    label: X Extraction, Scoring & Kinematics
+    description: Playwright harvesting loop, bootstrap scrape, GraphQL interception, thread expansion, DOM fallback, and LLM schema-drift repair.
+    core:
+      - apps/worker/src/harvester.ts
+      - apps/worker/src/bootstrap.ts
+      - apps/worker/src/harvest/graphql-handler.ts
+      - apps/worker/src/harvest/thread-expander.ts
+      - apps/worker/src/drift-repair.ts
+    supporting:
+      - apps/worker/src/dom-fallback.ts
+      - apps/worker/src/kinematics.ts
+    pipelines:
+      - id: live-harvest-and-score
+        label: Live Harvest & Jev Scoring
+        description: End-to-end timeline interception, thread expansion, Jev parallel scoring, and human-paced dwell.
+        tourId: tour-live-harvest-and-score
+        nodes:
+          - apps/worker/src/harvester.ts#runHarvestSession
+          - apps/worker/src/harvest/graphql-handler.ts#createGraphqlResponseHandler
+          - apps/worker/src/harvest/thread-expander.ts#collectSelfThread
+          - packages/core/src/jev.ts#JevScorer
+          - packages/core/src/repository.ts#PocketBaseRepository
+      - id: bootstrap-scrape
+        label: Taste Bootstrap Scrape
+        description: Read-only Likes, Bookmarks, and UserTweets scrape compiled into taste_profile v1.
+        tourId: tour-bootstrap-scrape
+        nodes:
+          - apps/worker/src/bootstrap.ts#runBootstrapSession
+          - apps/worker/src/harvest/graphql-handler.ts#createGraphqlResponseHandler
+          - packages/core/src/llm.ts#LlmClient
+      - id: schema-drift-repair
+        label: GraphQL Schema Drift Repair
+        description: Bounded 2-attempt LLM JSON mapping repair and deterministic sample validation.
+        tourId: tour-schema-drift-repair
+        nodes:
+          - apps/worker/src/harvest/graphql-handler.ts#createGraphqlResponseHandler
+          - apps/worker/src/drift-repair.ts#attemptDriftRepair
+          - packages/core/src/parser.ts#parseGraphqlPayload
+          - packages/core/src/repository.ts#PocketBaseRepository
+
+  - id: ai-and-jobs
+    label: AI Scoring, Synthesis & Background Jobs
+    description: Jev Noul/Score client, dual-slot OpenAI-compatible LLM client, Daily Brief synthesis, incremental Audit Gate, article fetcher, and TTL pruner.
+    core:
+      - packages/core/src/jev.ts
+      - packages/core/src/llm.ts
+      - packages/core/src/brief.ts
+      - apps/worker/src/jobs/audit-job.ts
+      - apps/worker/src/jobs/scorer-retry.ts
+    supporting:
+      - apps/worker/src/jobs/brief-job.ts
+      - apps/worker/src/jobs/article-fetcher.ts
+      - apps/worker/src/jobs/pruner.ts
+      - packages/core/src/readability.ts
+      - packages/core/src/cnl.ts
+      - packages/core/src/watchlist.ts
+    pipelines:
+      - id: daily-brief-synthesis
+        label: Daily Brief Synthesis
+        description: Post-session candidate ranking and Daily Brief upsert via llm_strong_model.
+        tourId: tour-daily-brief-synthesis
+        nodes:
+          - apps/worker/src/jobs/brief-job.ts#runBriefJob
+          - packages/core/src/brief.ts#selectBriefCandidates
+          - packages/core/src/brief.ts#normalizeMainFocus
+          - packages/core/src/repository.ts#PocketBaseRepository
+      - id: incremental-profile-audit
+        label: Incremental Profile Audit
+        description: Two-stage Audit Gate (llm_audit_model) and taste_profile patching (llm_strong_model).
+        tourId: tour-incremental-profile-audit
+        nodes:
+          - apps/worker/src/jobs/audit-job.ts#runAuditJob
+          - packages/core/src/llm.ts#LlmClient
+          - packages/core/src/cnl.ts#checkCnlViolations
+          - packages/core/src/repository.ts#PocketBaseRepository
+      - id: article-and-retry-sweep
+        label: Article Fetch & Scorer Retry
+        description: Background Readability extraction and transient-outage Jev retry sweeps.
+        tourId: tour-article-and-retry-sweep
+        nodes:
+          - apps/worker/src/jobs/article-fetcher.ts#runArticleFetcherJob
+          - packages/core/src/readability.ts#fetchAndExtractArticle
+          - apps/worker/src/jobs/scorer-retry.ts#runScorerRetryJob
+          - packages/core/src/jev.ts#JevScorer
+
+  - id: core-data
+    label: Repository, Parser & Security
+    description: Typed PocketBase repository seam, declarative GraphQL parser, AES-256-GCM secret vault, and usage analytics.
+    core:
+      - packages/core/src/repository.ts
+      - packages/core/src/parser.ts
+      - packages/core/src/crypto.ts
+      - packages/core/src/credentials.ts
+    supporting:
+      - packages/core/src/memory-repository.ts
+      - packages/core/src/pb-schema.ts
+      - packages/core/src/usage.ts
+    pipelines:
+      - id: credential-vault
+        label: Credential Encryption & Resolution
+        description: AES-256-GCM encryption at rest and DB-with-env-fallback credential resolution.
+        tourId: tour-credential-vault
+        nodes:
+          - packages/core/src/credentials.ts#resolveCredentials
+          - packages/core/src/crypto.ts#encryptSecret
+
+  - id: web-gateway
+    label: SvelteKit Server, Proxies & API Routes
+    description: Custom Bun HTTP/noVNC WebSocket server, PocketBase SSE relay, v2 /api/ingest seam, and dashboard API controllers.
+    core:
+      - apps/web/server.ts
+      - apps/web/src/routes/api/events/+server.ts
+      - apps/web/src/routes/api/ingest/+server.ts
+      - apps/web/src/routes/api/profile/recompile/+server.ts
+      - apps/web/src/routes/api/onboarding/credentials/+server.ts
+      - apps/web/src/routes/api/onboarding/test-connections/+server.ts
+    supporting:
+      - apps/web/src/lib/server/repo.ts
+      - apps/web/src/lib/server/events.ts
+      - apps/web/src/lib/server/credentials.ts
+      - apps/web/src/lib/server/jev.ts
+      - apps/web/src/lib/server/llm.ts
+      - apps/web/src/lib/server/worker-client.ts
+      - apps/web/src/lib/stores/live.svelte.ts
+      - apps/web/src/routes/api/sessions/run/+server.ts
+      - apps/web/src/routes/api/sessions/bootstrap/+server.ts
+      - apps/web/src/routes/api/sessions/abort/+server.ts
+      - apps/web/src/routes/api/browser/open-login/+server.ts
+      - apps/web/src/routes/api/browser/verify-auth/+server.ts
+      - apps/web/src/routes/api/browser/status/+server.ts
+      - apps/web/src/routes/api/brief/regenerate/+server.ts
+      - apps/web/src/routes/api/watchlist/+server.ts
+      - apps/web/src/routes/api/watchlist/[id]/+server.ts
+      - apps/web/src/routes/api/posts/+server.ts
+      - apps/web/src/routes/api/posts/[id]/+server.ts
+      - apps/web/src/routes/api/profile/bootstrap-manual/+server.ts
+      - apps/web/src/routes/api/settings/+server.ts
+      - apps/web/src/routes/api/analytics/+server.ts
+      - apps/web/src/routes/api/health/+server.ts
+    pipelines:
+      - id: live-sse-and-novnc
+        label: Live SSE Relay & noVNC Proxy
+        description: Real-time PocketBase SSE stream and origin-checked noVNC WebSocket proxy.
+        tourId: tour-live-sse-and-novnc
+        nodes:
+          - apps/web/server.ts#server
+          - apps/web/src/routes/api/events/+server.ts#GET
+          - apps/web/src/lib/stores/live.svelte.ts#live.svelte
+      - id: v2-ingest-seam
+        label: Typed Ingestion Seam (/api/ingest)
+        description: Zod-validated external post ingestion and seen_items deduplication.
+        tourId: tour-v2-ingest-seam
+        nodes:
+          - apps/web/src/routes/api/ingest/+server.ts#POST
+          - packages/core/src/repository.ts#PocketBaseRepository
+
+tours:
+  - id: tour-scheduled-session-dispatch
+    title: Scheduled Session Dispatch
+    description: Traces how circadian windows trigger a locked Playwright harvest session.
+    steps:
+      - nodeId: apps/worker/src/scheduler.ts#startSchedulerLoop
+        caption: Polls circadian windows every 60s and checks onboarding, X auth, and active profile gates.
+      - nodeId: apps/worker/src/coordinator.ts#SessionCoordinator
+        caption: Acquires the synchronous single-browser mutex before launching Chromium.
+      - nodeId: apps/worker/src/browser.ts#BrowserManager
+        caption: Clears stale lockfiles and launches the persistent headed Chromium context.
+      - nodeId: apps/worker/src/harvester.ts#runHarvestSession
+        caption: Runs the bounded harvest loop under view_only lock until post cap or timeout.
+
+  - id: tour-manual-control-and-auth
+    title: Manual Control & Auth Takeover
+    description: Traces how apps/web triggers manual runs or unlocks interactive noVNC login.
+    steps:
+      - nodeId: apps/worker/src/control-server.ts#startControlServer
+        caption: Authenticates Bearer token and routes /sessions/run or /browser/open-login.
+      - nodeId: apps/worker/src/coordinator.ts#SessionCoordinator
+        caption: Rejects concurrent requests with 409 when another session holds Chromium.
+      - nodeId: apps/worker/src/browser.ts#BrowserManager
+        caption: Releases view_only lock for interactive 2FA/captcha login or re-locks for harvesting.
+
+  - id: tour-live-harvest-and-score
+    title: Live Harvest & Jev Scoring
+    description: Traces X GraphQL interception, thread expansion, Jev scoring, and PocketBase persistence.
+    steps:
+      - nodeId: apps/worker/src/harvester.ts#runHarvestSession
+        caption: Navigates X timelines, enforces stop conditions, and paces human-like dwell.
+      - nodeId: apps/worker/src/harvest/graphql-handler.ts#createGraphqlResponseHandler
+        caption: Intercepts HomeTimeline/TweetDetail responses and runs declarative JSON mapping.
+      - nodeId: apps/worker/src/harvest/thread-expander.ts#collectSelfThread
+        caption: Expands Show-more blocks and walks consecutive self-reply chains on high-signal hooks.
+      - nodeId: packages/core/src/jev.ts#JevScorer
+        caption: Evaluates 5 fixed questions plus N Watchlist Nouls in one parallel systemOne call.
+      - nodeId: packages/core/src/repository.ts#PocketBaseRepository
+        caption: Persists scored posts and seen_items tombstones via the single PocketBase seam.
+
+  - id: tour-bootstrap-scrape
+    title: Taste Bootstrap Scrape
+    description: Traces the read-only 150-item scrape and initial taste_profile compilation.
+    steps:
+      - nodeId: apps/worker/src/bootstrap.ts#runBootstrapSession
+        caption: Scrapes Bookmarks, Likes, and UserTweets up to 150 items under the browser lock.
+      - nodeId: apps/worker/src/harvest/graphql-handler.ts#createGraphqlResponseHandler
+        caption: Extracts structured tweets from bootstrap GraphQL endpoints.
+      - nodeId: packages/core/src/llm.ts#LlmClient
+        caption: Invokes llm_strong_model to compile human_summary and CNL telegraphic_instructions.
+
+  - id: tour-schema-drift-repair
+    title: GraphQL Schema Drift Repair
+    description: Traces how broken X GraphQL mappings auto-repair with a 2-attempt cap.
+    steps:
+      - nodeId: apps/worker/src/harvest/graphql-handler.ts#createGraphqlResponseHandler
+        caption: Serializes drift repair per endpoint when declarative extraction yields zero tweets.
+      - nodeId: apps/worker/src/drift-repair.ts#attemptDriftRepair
+        caption: Requests up to 2 JSON mapping candidates from llm_strong_model and raises drift_alert on failure.
+      - nodeId: packages/core/src/parser.ts#parseGraphqlPayload
+        caption: Deterministically validates candidate paths against the live payload sample.
+      - nodeId: packages/core/src/repository.ts#PocketBaseRepository
+        caption: Promotes validated mapping_json to active for the target endpoint.
+
+  - id: tour-daily-brief-synthesis
+    title: Daily Brief Synthesis
+    description: Traces post-session Daily Brief generation over the full calendar-day corpus.
+    steps:
+      - nodeId: apps/worker/src/jobs/brief-job.ts#runBriefJob
+        caption: Resolves timezone and LLM client, then invokes Daily Brief synthesis.
+      - nodeId: packages/core/src/brief.ts#selectBriefCandidates
+        caption: Ranks the day's corpus by relevance, Watchlist matches, and breaking-news probability.
+      - nodeId: packages/core/src/brief.ts#normalizeMainFocus
+        caption: Deduplicates Main Focus spotlights by post_id and caps at 4 items.
+      - nodeId: packages/core/src/repository.ts#PocketBaseRepository
+        caption: Upserts the briefs record for the local brief_date.
+
+  - id: tour-incremental-profile-audit
+    title: Incremental Profile Audit
+    description: Traces the two-stage Audit Gate and CNL-validated taste_profile patching.
+    steps:
+      - nodeId: apps/worker/src/jobs/audit-job.ts#runAuditJob
+        caption: Loads unaudited downvoted or noted posts and gates updates via llm_audit_model.
+      - nodeId: packages/core/src/llm.ts#LlmClient
+        caption: Invokes llm_strong_model only when the Audit Gate confirms a genuine preference shift.
+      - nodeId: packages/core/src/cnl.ts#checkCnlViolations
+        caption: Enforces E-Prime and ASD-STE100 rules on patched telegraphic_instructions.
+      - nodeId: packages/core/src/repository.ts#PocketBaseRepository
+        caption: Appends the new active taste_profile version and marks feedback audited.
+
+  - id: tour-article-and-retry-sweep
+    title: Article Fetch & Scorer Retry
+    description: Traces background article extraction and transient-outage Jev retry sweeps.
+    steps:
+      - nodeId: apps/worker/src/jobs/article-fetcher.ts#runArticleFetcherJob
+        caption: Picks up article_status=pending posts without navigating Playwright off x.com.
+      - nodeId: packages/core/src/readability.ts#fetchAndExtractArticle
+        caption: Fetches external HTML and extracts clean article text via @mozilla/readability.
+      - nodeId: apps/worker/src/jobs/scorer-retry.ts#runScorerRetryJob
+        caption: Retries unscored posts in bounded batches and halts immediately on 429/5xx outages.
+      - nodeId: packages/core/src/jev.ts#JevScorer
+        caption: Re-evaluates backlogged posts and updates score_status to scored.
+
+  - id: tour-credential-vault
+    title: Credential Encryption & Resolution
+    description: Traces AES-256-GCM secret storage and DB-with-env-fallback resolution.
+    steps:
+      - nodeId: packages/core/src/credentials.ts#resolveCredentials
+        caption: Resolves Jev and dual-slot LLM keys from PocketBase settings with .env fallback.
+      - nodeId: packages/core/src/crypto.ts#encryptSecret
+        caption: Encrypts and decrypts API keys using AES-256-GCM keyed by SIFT_ENCRYPTION_KEY.
+
+  - id: tour-live-sse-and-novnc
+    title: Live SSE Relay & noVNC Proxy
+    description: Traces real-time dashboard updates and origin-checked noVNC WebSocket proxying.
+    steps:
+      - nodeId: apps/web/server.ts#server
+        caption: Upgrades /api/novnc/ws after origin allowlist checks and bridges binary frames to worker.
+      - nodeId: apps/web/src/routes/api/events/+server.ts#GET
+        caption: Relays PocketBase realtime events over SSE with 25s heartbeat pings.
+      - nodeId: apps/web/src/lib/stores/live.svelte.ts#live.svelte
+        caption: Consumes SSE events in the Svelte 5 dashboard store.
+
+  - id: tour-v2-ingest-seam
+    title: Typed Ingestion Seam (/api/ingest)
+    description: Traces external post ingestion for v2 extensions without schema rewrites.
+    steps:
+      - nodeId: apps/web/src/routes/api/ingest/+server.ts#POST
+        caption: Validates external post payloads with ingestPayloadSchema and returns 400 on invalid input.
+      - nodeId: packages/core/src/repository.ts#PocketBaseRepository
+        caption: Upserts the post preserving existing scores and records a seen_items tombstone.

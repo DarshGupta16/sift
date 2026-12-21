@@ -9,6 +9,12 @@ const WORKER_NOVNC_WS_URL = (process.env.WORKER_NOVNC_WS_URL || "ws://worker:608
   "",
 );
 
+/**
+ * @arch-archetype gateway
+ * @arch-summary Serves the built SvelteKit HTTP handler and proxies /api/novnc/ws WebSocket upgrades to the worker noVNC endpoint. Enforces origin allowlist checks on WebSocket upgrades and rejects unauthorized origins with 403. Closes both sockets on any upstream or client error.
+ * @arch-assumes SvelteKit build/handler.js exists and WORKER_NOVNC_WS_URL points to the worker websockify port.
+ */
+// @arch-flow-step [SHARED STATE] Creates HTTP server wrapping SvelteKit handler and detached WebSocketServer for noVNC upgrades.
 const server = http.createServer(handler);
 const wss = new WebSocketServer({ noServer: true });
 
@@ -31,6 +37,7 @@ function isAllowedUpgradeOrigin(req: http.IncomingMessage): boolean {
   }
 }
 
+// @arch-flow-step Gates WebSocket upgrades on /api/novnc/ws path and origin allowlist; destroys unauthorized sockets with 403.
 server.on("upgrade", (req, socket, head) => {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
   if (url.pathname !== "/api/novnc/ws") {
@@ -44,6 +51,7 @@ server.on("upgrade", (req, socket, head) => {
     return;
   }
 
+  // @arch-flow-step Upgrades client socket and bridges bidirectional binary frames with worker websockify upstream.
   wss.handleUpgrade(req, socket, head, (clientWs) => {
     const upstreamUrl = `${WORKER_NOVNC_WS_URL}/websockify`;
     const upstreamWs = new WebSocket(upstreamUrl, ["binary"]);

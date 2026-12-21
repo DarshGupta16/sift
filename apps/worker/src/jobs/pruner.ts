@@ -1,9 +1,9 @@
 import type { PruneResult, SiftRepository } from "@sift/core";
 
 /**
- * Prunes expired `seen_items` and eligible `posts` via `@sift/core` repository
- * (enforces Hard Invariant #7: never prunes pinned posts, unaudited feedback,
- * or `usage_logs`).
+ * @arch-archetype worker
+ * @arch-summary Prunes expired seen_items and eligible posts via SiftRepository while preserving pinned posts, unaudited feedback, and usage_logs.
+ * @arch-assumes Repository enforces TTL retention invariants.
  */
 export async function runPrunerJob(repo: SiftRepository): Promise<PruneResult> {
   const settings = await repo.getSettings();

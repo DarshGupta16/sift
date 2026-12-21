@@ -1,0 +1,19 @@
+{
+  "ignore": [
+    "**/node_modules/**",
+    "**/.git/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/.tarmac/**",
+    "**/*.test.ts",
+    "**/*.spec.ts",
+    "**/*.d.ts"
+  ],
+  "utilityGlobs": [
+    "**/utils/**",
+    "**/helpers/**",
+    "**/lib/logger*"
+  ],
+  "utilityFanInThreshold": 0.4,
+  "port": 4111
+}

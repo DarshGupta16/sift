@@ -23,9 +23,9 @@ export interface DriftRepairOutcome {
 }
 
 /**
- * Handles X GraphQL schema drift using data-only JSON mapping repair.
- * Caps auto-repair strictly at 2 attempts; promotes only when deterministic
- * validation passes. Otherwise raises `drift_alert` on the session.
+ * @arch-archetype worker
+ * @arch-summary Repairs broken X GraphQL parser mappings via LLM-generated JSON path candidates. Caps auto-repair at MAX_DRIFT_REPAIR_ATTEMPTS (2) and promotes only candidates that pass deterministic sample validation. Sets drift_alert on the session when all attempts fail.
+ * @arch-assumes Caller passes a redacted or raw GraphQL payload sample and a valid SiftRepository.
  */
 export async function attemptDriftRepair(params: {
   endpoint: TargetEndpoint;

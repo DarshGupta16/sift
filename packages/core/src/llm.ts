@@ -59,7 +59,9 @@ function extractFirstJsonObject(raw: string): string {
 }
 
 /**
- * Default OpenAI-compatible HTTP transport calling `{baseUrl}/chat/completions`.
+ * @arch-archetype service
+ * @arch-summary Executes OpenAI-compatible chat completion requests against the configured base URL. Omits temperature when reasoning_effort runs active and enforces a 60-second abort timeout. Throws on non-2xx HTTP responses.
+ * @arch-assumes Endpoint implements /chat/completions and accepts Bearer authorization.
  */
 export const fetchLlmTransport: LlmTransport = async (req) => {
   const headers: Record<string, string> = {

@@ -129,7 +129,9 @@ export interface SchedulerCallbacks {
 }
 
 /**
- * Periodically checks circadian schedule windows and nightly audit/prune slot.
+ * @arch-archetype worker
+ * @arch-summary Polls circadian schedule windows and nightly maintenance slots on a 60-second interval. Enforces onboarding, X auth, and active taste profile gates before dispatching any scheduled harvest.
+ * @arch-assumes Settings timezone resolves to a valid IANA zone; window_run_history prevents same-day double-firing across restarts.
  */
 export function startSchedulerLoop(
   repo: SiftRepository,
@@ -140,9 +142,11 @@ export function startSchedulerLoop(
   let running = false;
 
   const tick = async () => {
+    // @arch-flow-step [LOCK] Skips tick when a previous scheduler tick still runs.
     if (running) return;
     running = true;
     try {
+      // @arch-flow-step [AWAIT] Loads settings and active taste profile to evaluate local clock and gates.
       const settings = await repo.getSettings();
       const profile = await repo.getActiveTasteProfile();
       const now = new Date();

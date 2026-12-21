@@ -4,7 +4,13 @@ import { createLlmClient } from "$lib/server/llm";
 import { getRepo } from "$lib/server/repo";
 import type { RequestHandler } from "./$types";
 
+/**
+ * @arch-archetype controller
+ * @arch-summary Tests live connectivity for Jev, llm_strong_model, and llm_audit_model in parallel during onboarding. Returns per-provider ok flags, model IDs, and truncated error messages.
+ * @arch-assumes Credentials exist in PocketBase settings or .env fallback.
+ */
 export const POST: RequestHandler = async () => {
+  // @arch-flow-step [AWAIT] Runs Jev, strong LLM, and audit LLM connection probes in parallel via Promise.all.
   const repo = await getRepo();
 
   const jevCheck = (async () => {

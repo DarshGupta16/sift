@@ -5,9 +5,9 @@ const IV_LENGTH_BYTES = 12;
 const AUTH_TAG_LENGTH_BYTES = 16;
 
 /**
- * Normalizes SIFT_ENCRYPTION_KEY into a 32-byte Buffer for AES-256-GCM.
- * Accepts a 64-char hex string, a 32-byte base64 string, or any passphrase
- * (hashed via SHA-256). Throws if empty or missing.
+ * @arch-archetype service
+ * @arch-summary Normalizes SIFT_ENCRYPTION_KEY into a 32-byte Buffer for AES-256-GCM from hex, base64, or passphrase SHA-256. Throws when missing or empty.
+ * @arch-assumes SIFT_ENCRYPTION_KEY remains constant across restarts for stored ciphertexts.
  */
 export function parseEncryptionKey(rawKey: string | undefined): Buffer {
   const trimmed = rawKey?.trim() ?? "";
@@ -27,8 +27,9 @@ export function parseEncryptionKey(rawKey: string | undefined): Buffer {
 }
 
 /**
- * Encrypts a secret string using AES-256-GCM.
- * Returns `enc:v1:<iv_b64>:<tag_b64>:<ct_b64>`.
+ * @arch-archetype service
+ * @arch-summary Encrypts plaintext secrets with AES-256-GCM and a random 12-byte IV, returning enc:v1:<iv>:<tag>:<ct>. Returns empty string for empty input.
+ * @arch-assumes parseEncryptionKey succeeds with a valid SIFT_ENCRYPTION_KEY.
  */
 export function encryptSecret(plaintext: string, rawKey: string | undefined): string {
   if (plaintext.length === 0) {

@@ -112,6 +112,11 @@ export function buildJevQuestions(
   return questions;
 }
 
+/**
+ * @arch-archetype service
+ * @arch-summary Wraps @typesafe-ai/sdk TypeSafeClient into the JevTransport contract for parallel Noul and Score evaluation. Sends strictly text-only state and questions to /v1/systemone.
+ * @arch-assumes Valid TypeSafe AI API key and text-only payload.
+ */
 export function createSdkJevTransport(
   apiKey: string,
   baseURL = DEFAULT_TYPESAFE_BASE_URL,

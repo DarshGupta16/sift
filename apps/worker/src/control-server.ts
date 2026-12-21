@@ -37,8 +37,10 @@ export interface ControlServerHandle {
 }
 
 /**
- * Starts the internal HTTP control server consumed by `apps/web` over the
- * Docker bridge network.
+ * @arch-archetype controller
+ * @arch-rule Bearer token == workerControlToken (when set)
+ * @arch-summary Exposes the internal HTTP control plane consumed by apps/web over the Docker bridge network. Gates all mutating routes behind timing-safe Bearer auth and SessionCoordinator locks. Returns 401 on invalid tokens and 409 when a session already holds Chromium.
+ * @arch-assumes Single worker instance owns Chromium; PocketBase repository handles session persistence.
  */
 export function startControlServer(params: {
   port: number;
@@ -59,6 +61,7 @@ export function startControlServer(params: {
       const { pathname } = url;
 
       try {
+        // @arch-flow-step [AWAIT] Serves unauthenticated /health probe with browser, view_only, and active session status.
         if (req.method === "GET" && pathname === "/health") {
           const running = await repo.getRunningSession();
           const activeSessionId = coordinator.getActiveSessionId() ?? running?.id ?? null;
@@ -72,10 +75,12 @@ export function startControlServer(params: {
           });
         }
 
+        // @arch-flow-step Rejects requests lacking a valid timing-safe Bearer control token with 401.
         if (!isAuthorized(req, controlToken)) {
           return json({ ok: false, error: "Unauthorized" }, 401);
         }
 
+        // @arch-flow-step [AWAIT] Opens interactive Chromium login page when coordinator lock sits idle; returns 409 otherwise.
         if (req.method === "POST" && pathname === "/browser/open-login") {
           if (coordinator.isBusy()) {
             return json({ ok: false, error: "A session is currently running." }, 409);
@@ -84,6 +89,7 @@ export function startControlServer(params: {
           return json({ ok: true });
         }
 
+        // @arch-flow-step [AWAIT] Verifies X authentication cookies and timeline DOM when coordinator lock sits idle.
         if (req.method === "POST" && pathname === "/browser/verify-auth") {
           if (coordinator.isBusy()) {
             return json({ ok: false, error: "A session is currently running." }, 409);
@@ -96,6 +102,7 @@ export function startControlServer(params: {
           });
         }
 
+        // @arch-flow-step [LOCK] Acquires manual session lock and validates optional feed_mode and session_post_cap overrides.
         if (req.method === "POST" && pathname === "/sessions/run") {
           const slot = coordinator.tryAcquire("manual");
           if (!slot) {

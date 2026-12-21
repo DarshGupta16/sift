@@ -65,18 +65,22 @@ function enqueueUniqueTweets(
 }
 
 /**
- * Executes one bounded Playwright harvesting session under the single-browser lock.
+ * @arch-archetype worker
+ * @arch-summary Executes one bounded Playwright harvesting session under the single-browser lock. Intercepts GraphQL timelines, expands Show-more/self-reply threads, scores unseen posts via Jev, and paces human-like dwell and micro-scrolls. Triggers Daily Brief synthesis on completion.
+ * @arch-assumes Single-browser lock held by caller; active taste profile and Jev client configured.
  */
 export async function runHarvestSession(
   repo: SiftRepository,
   browser: BrowserManager,
   options: HarvestOptions,
 ): Promise<SessionRecord> {
+  // @arch-flow-step [AWAIT] Rejects launch when another running session exists in PocketBase.
   const existing = await repo.getRunningSession();
   if (existing) {
     throw new Error(`Session ${existing.id} is already running.`);
   }
 
+  // @arch-flow-step [AWAIT] Resolves Jev/LLM clients, active taste profile, and enabled Watchlist rules.
   const { settings, jev, llm } = await resolveRuntimeClients(repo);
   const profile = await repo.getActiveTasteProfile();
   const rules = await repo.listWatchlistRules(true);
@@ -85,6 +89,7 @@ export async function runHarvestSession(
   const postCap = options.postCapOverride ?? settings.session_post_cap;
   const deadlineMs = Date.now() + settings.session_timeout_min * 60_000;
 
+  // @arch-flow-step [AWAIT] Creates running session row and enforces server-side view_only lock on x11vnc.
   let session = await repo.createSession({
     window_label: options.windowLabel,
     status: "running",

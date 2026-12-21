@@ -14,11 +14,12 @@ export interface AuditJobResult {
 }
 
 /**
- * Runs the incremental Audit Gate (`llm_audit_model`) on unaudited
- * `(feedback == "down" || user_note != null)` posts. Skips profile patching
- * when the gate returns `false` and marks posts audited.
+ * @arch-archetype worker
+ * @arch-summary Evaluates unaudited negative/noted feedback posts through llm_audit_model before invoking llm_strong_model to patch taste_profile. Marks posts audited and skips patching when the Audit Gate returns false.
+ * @arch-assumes Active taste profile and LLM credentials exist in PocketBase.
  */
 export async function runAuditJob(repo: SiftRepository): Promise<AuditJobResult> {
+  // @arch-flow-step [AWAIT] Loads unaudited feedback posts; exits early when none exist.
   const feedbackPosts = await repo.listUnauditedFeedbackPosts();
   if (feedbackPosts.length === 0) {
     return {
@@ -29,6 +30,7 @@ export async function runAuditJob(repo: SiftRepository): Promise<AuditJobResult>
     };
   }
 
+  // @arch-flow-step [AWAIT] Loads active taste profile and runtime LLM client; exits early when missing.
   const profile = await repo.getActiveTasteProfile();
   if (!profile) {
     return {
@@ -55,6 +57,7 @@ export async function runAuditJob(repo: SiftRepository): Promise<AuditJobResult>
     user_note: p.user_note,
   }));
 
+  // @arch-flow-step [AWAIT] Invokes llm_audit_model gate; marks posts audited and skips compilation when gate rejects update.
   const gate = await llm.callStructured({
     slot: "audit",
     operation: "llm_audit_gate",
@@ -73,6 +76,7 @@ export async function runAuditJob(repo: SiftRepository): Promise<AuditJobResult>
     };
   }
 
+  // @arch-flow-step [AWAIT] Invokes llm_strong_model to compile patched taste_profile with CNL validation.
   const patched = await llm.callStructured({
     slot: "strong",
     operation: "llm_incremental_patch",

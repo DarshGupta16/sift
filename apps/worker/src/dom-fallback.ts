@@ -2,8 +2,9 @@ import type { ParsedTweet } from "@sift/core";
 import type { Page } from "playwright";
 
 /**
- * Minimal DOM fallback extraction used when GraphQL schema-drift repair fails
- * twice or during sparse bootstrap scrapes. Strictly read-only.
+ * @arch-archetype worker
+ * @arch-summary Extracts up to 40 visible tweets from the Playwright DOM when GraphQL parsing fails or during sparse bootstrap scrapes. Deduplicates by external_id and returns ParsedTweet records.
+ * @arch-assumes Page currently displays X timeline or profile DOM with article[data-testid="tweet"] elements.
  */
 export async function extractTweetsFromDom(page: Page): Promise<ParsedTweet[]> {
   const rawItems = await page.evaluate(() => {

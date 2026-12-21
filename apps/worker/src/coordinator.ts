@@ -7,8 +7,9 @@ export interface ActiveSessionState {
 }
 
 /**
- * Single in-process coordinator enforcing the single-browser/session lock
- * across manual, bootstrap, scheduled sessions, and interactive browser routes.
+ * @arch-archetype worker
+ * @arch-summary Enforces the single-browser session mutex across manual, bootstrap, and scheduled runs. Rejects concurrent acquisition attempts synchronously before any async work begins.
+ * @arch-assumes Single worker process owns Chromium; callers always release their AbortController in a finally block.
  */
 export class SessionCoordinator {
   private active: ActiveSessionState | null = null;
@@ -30,9 +31,11 @@ export class SessionCoordinator {
    * Returns `null` if another session already holds the lock.
    */
   tryAcquire(kind: SessionKind): ActiveSessionState | null {
+    // @arch-flow-step [LOCK] Rejects acquisition with null when another session holds the active slot.
     if (this.active !== null) {
       return null;
     }
+    // @arch-flow-step [SHARED STATE] Allocates AbortController and stores active session state.
     const state: ActiveSessionState = {
       kind,
       controller: new AbortController(),

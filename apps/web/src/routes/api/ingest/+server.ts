@@ -4,10 +4,12 @@ import { getRepo } from "$lib/server/repo";
 import type { RequestHandler } from "./$types";
 
 /**
- * v2 Chrome Shadowing Extension ingestion seam.
- * Accepts validated post + optional feedback records and persists them via SiftRepository.
+ * @arch-archetype gateway
+ * @arch-summary Exposes the typed v2 ingestion seam (/api/ingest) for external sources such as the Chrome Shadowing Extension. Validates payloads with ingestPayloadSchema, upserts posts, and records seen_items tombstones.
+ * @arch-assumes PocketBase repository enforces composite (source, external_id) uniqueness.
  */
 export const POST: RequestHandler = async ({ request }) => {
+  // @arch-flow-step [AWAIT] Parses JSON body and validates against ingestPayloadSchema; returns 400 on failure.
   const body = await request.json().catch(() => null);
   const parsed = ingestPayloadSchema.safeParse(body);
   if (!parsed.success) {
@@ -17,6 +19,7 @@ export const POST: RequestHandler = async ({ request }) => {
     );
   }
 
+  // @arch-flow-step [AWAIT] Upserts post record preserving existing scores and marks seen_items tombstone.
   const repo = await getRepo();
   const input = parsed.data;
   const nowIso = new Date().toISOString();

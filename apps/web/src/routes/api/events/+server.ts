@@ -1,6 +1,11 @@
 import { addSseListener } from "$lib/server/events";
 import type { RequestHandler } from "./$types";
 
+/**
+ * @arch-archetype gateway
+ * @arch-summary Streams PocketBase realtime collection updates to dashboard clients over Server-Sent Events (/api/events). Emits 25-second keepalive pings and unsubscribes listeners on stream cancellation.
+ * @arch-assumes PocketBase realtime subscription hub runs in $lib/server/events.
+ */
 export const GET: RequestHandler = async () => {
   const encoder = new TextEncoder();
   let cancelled = false;

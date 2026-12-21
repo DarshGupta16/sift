@@ -3,7 +3,9 @@ import type { Page } from "playwright";
 import { clickPauseMs, sleepMs } from "../kinematics";
 
 /**
- * Clicks "Show more" if visible for the given tweet ID and returns expanded text.
+ * @arch-archetype worker
+ * @arch-summary Clicks "Show more" on truncated tweets when visible and returns the expanded text. Returns null when aborted or when no Show-more link appears.
+ * @arch-assumes Tweet article element matches data-testid="tweet" and status link href.
  */
 export async function expandShowMoreIfVisible(
   page: Page,
@@ -35,8 +37,9 @@ export async function expandShowMoreIfVisible(
 }
 
 /**
- * Walks consecutive self-reply tweets on the root status page matching `authorHandle`.
- * Returns concatenated text and post count.
+ * @arch-archetype worker
+ * @arch-summary Navigates to the root status page and walks consecutive self-reply tweets matching authorHandle. Concatenates the thread chain into one text block and returns post count.
+ * @arch-assumes Caller enforces single-browser lock and respects abort signal.
  */
 export async function collectSelfThread(
   page: Page,

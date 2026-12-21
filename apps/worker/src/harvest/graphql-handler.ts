@@ -50,15 +50,18 @@ export interface GraphqlHandlerHandle {
 }
 
 /**
- * Intercepts X GraphQL responses, runs declarative parsing, and serializes
- * drift-repair attempts per endpoint. Stops processing once `close()` is called.
+ * @arch-archetype worker
+ * @arch-summary Intercepts X GraphQL responses, runs declarative mapping extraction, and serializes schema-drift repair per endpoint. Stops emitting tweets once close() sets the closed flag.
+ * @arch-assumes Each TargetEndpoint has at most one active parser_mappings row or falls back to DEFAULT_PARSER_MAPPINGS.
  */
 export function createGraphqlResponseHandler(options: GraphqlHandlerOptions): GraphqlHandlerHandle {
   const { repo, llm, sessionId, detectEndpoint, onTweets, onDomFallback } = options;
   const logPrefix = options.logPrefix ?? "[graphql-handler]";
+  // @arch-flow-step [SHARED STATE] Tracks per-endpoint repair promise chains and closed flag.
   const repairLocks = new Map<TargetEndpoint, Promise<void>>();
   let closed = false;
 
+  // @arch-flow-step [LOCK] Serializes drift repair per endpoint, re-checks latest mapping, and falls back to DOM extraction on failure.
   const runSerializedRepair = async (endpoint: TargetEndpoint, payload: unknown): Promise<void> => {
     if (!llm || closed) return;
 

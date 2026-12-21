@@ -10,7 +10,13 @@ const recompileSchema = z.object({
   mode: z.enum(["incremental", "full"]),
 });
 
+/**
+ * @arch-archetype controller
+ * @arch-summary Triggers either full Playwright bootstrap recompilation on the worker or incremental Audit Gate + taste_profile patching on the web server. Returns 400 when no active taste profile exists.
+ * @arch-assumes Worker control server handles full bootstrap locks; web server owns incremental LLM calls.
+ */
 export const POST: RequestHandler = async ({ request }) => {
+  // @arch-flow-step [AWAIT] Validates mode ('incremental' | 'full') and delegates full mode to workerClient.runBootstrap().
   const body = await request.json().catch(() => null);
   const parsed = recompileSchema.safeParse(body);
   if (!parsed.success) {

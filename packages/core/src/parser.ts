@@ -76,7 +76,7 @@ function normalizePostedAt(raw: string): string {
   return new Date(parsed).toISOString();
 }
 
-function isTwitterDomain(urlStr: string): boolean {
+export function isXDomain(urlStr: string): boolean {
   try {
     const host = new URL(urlStr).hostname.toLowerCase();
     return (
@@ -155,7 +155,7 @@ export function parseGraphqlPayload(payload: unknown, mapping: ParserMappingJson
       const quotedText = quotedNoteText || quotedLegacyText || null;
 
       const externalUrls = extractStringArray(tweet, mapping.external_urls_path).filter(
-        (u) => !isTwitterDomain(u),
+        (u) => !isXDomain(u),
       );
 
       const selfThreadId = firstString(tweet, mapping.self_thread_path);
@@ -226,6 +226,9 @@ export function validateMappingAgainstSample(
   };
 }
 
+const SENSITIVE_KEY_PATTERN = /(?:authorization|cookie|token|secret|password|api_?key|email)/i;
+const BEARER_VALUE_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi;
+
 function redactNode(value: unknown, depth: number): unknown {
   if (depth > 8) return "[max_depth]";
   if (Array.isArray(value)) {
@@ -235,14 +238,29 @@ function redactNode(value: unknown, depth: number): unknown {
     const out: Record<string, unknown> = {};
     const keys = Object.keys(value).slice(0, 40);
     for (const key of keys) {
-      out[key] = redactNode(value[key], depth + 1);
+      out[key] = SENSITIVE_KEY_PATTERN.test(key) ? "[redacted]" : redactNode(value[key], depth + 1);
     }
     return out;
   }
   if (typeof value === "string") {
-    return value.length > 60 ? `${value.slice(0, 60)}...` : value;
+    const sanitized = value.replace(BEARER_VALUE_PATTERN, "Bearer [redacted]");
+    return sanitized.length > 60 ? `${sanitized.slice(0, 60)}...` : sanitized;
   }
   return value;
+}
+
+/**
+ * Truncates a UTF-8 string cleanly at a byte boundary without splitting multi-byte characters.
+ */
+function truncateUtf8(str: string, maxBytes: number): string {
+  const buf = Buffer.from(str, "utf8");
+  if (buf.length <= maxBytes) return str;
+  let end = maxBytes;
+  // Walk back past UTF-8 continuation bytes (0b10xxxxxx).
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) {
+    end -= 1;
+  }
+  return buf.subarray(0, end).toString("utf8");
 }
 
 /**
@@ -257,5 +275,7 @@ export function redactPayloadSample(
   if (Buffer.byteLength(serialized, "utf8") <= maxBytes) {
     return serialized;
   }
-  return `${serialized.slice(0, maxBytes - 16)}\n/* truncated */`;
+  const suffix = "\n/* truncated */";
+  const budget = Math.max(0, maxBytes - Buffer.byteLength(suffix, "utf8"));
+  return `${truncateUtf8(serialized, budget)}${suffix}`;
 }

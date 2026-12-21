@@ -35,4 +35,58 @@ describe("readability", () => {
     });
     expect(okResult?.text).toContain("Checkpoints periodically merge WAL frames");
   });
+
+  test("fetchAndExtractArticle blocks SSRF URLs, private redirects, and oversized bodies", async () => {
+    const publicDns = async () => ["93.184.216.34"];
+    const neverFetch = (async () => {
+      throw new Error("fetch must not be called for blocked URL");
+    }) as unknown as typeof fetch;
+
+    expect(
+      await fetchAndExtractArticle("http://127.0.0.1:8090/api/health", { fetchImpl: neverFetch }),
+    ).toBeNull();
+    expect(
+      await fetchAndExtractArticle("http://localhost:3000/settings", { fetchImpl: neverFetch }),
+    ).toBeNull();
+    expect(
+      await fetchAndExtractArticle("http://app:8090/api/health", { fetchImpl: neverFetch }),
+    ).toBeNull();
+    expect(
+      await fetchAndExtractArticle("file:///etc/passwd", { fetchImpl: neverFetch }),
+    ).toBeNull();
+    expect(
+      await fetchAndExtractArticle("https://rebind.example.com/post", {
+        fetchImpl: neverFetch,
+        resolveHost: async () => ["10.0.0.5"],
+      }),
+    ).toBeNull();
+
+    // Redirect pointing to link-local metadata must be rejected.
+    let calls = 0;
+    const redirectResult = await fetchAndExtractArticle("https://public.example.com/start", {
+      resolveHost: publicDns,
+      fetchImpl: (async () => {
+        calls += 1;
+        return new Response(null, {
+          status: 302,
+          headers: { location: "http://169.254.169.254/latest/meta-data/" },
+        });
+      }) as unknown as typeof fetch,
+    });
+    expect(redirectResult).toBeNull();
+    expect(calls).toBe(1);
+
+    // Chunked streaming response exceeding maxBytes must abort and return null.
+    const hugeBody = `<html><body><p>${"a".repeat(2048)}</p></body></html>`;
+    const oversizedResult = await fetchAndExtractArticle("https://public.example.com/huge", {
+      resolveHost: publicDns,
+      maxBytes: 256,
+      fetchImpl: (async () =>
+        new Response(hugeBody, {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        })) as unknown as typeof fetch,
+    });
+    expect(oversizedResult).toBeNull();
+  });
 });

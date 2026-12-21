@@ -14,6 +14,7 @@ export interface LlmTransportRequest {
   temperature: number;
   jsonMode: boolean;
   reasoningEffort?: string;
+  timeoutMs?: number;
 }
 
 export interface LlmTransportResponse {
@@ -88,6 +89,7 @@ export const fetchLlmTransport: LlmTransport = async (req) => {
     method: "POST",
     headers,
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(req.timeoutMs ?? 60_000),
   });
 
   if (!response.ok) {
@@ -191,6 +193,7 @@ export class LlmClient {
         temperature: options.temperature ?? 0.2,
         jsonMode: true,
         reasoningEffort: slotConfig.reasoningEffort,
+        timeoutMs: 60_000,
       });
 
       await this.logCall(
@@ -258,6 +261,7 @@ export class LlmClient {
         temperature: 0,
         jsonMode: false,
         reasoningEffort: slotConfig.reasoningEffort,
+        timeoutMs: 15_000,
       });
       return { ok: true, model: slotConfig.model };
     } catch (err) {

@@ -96,17 +96,34 @@ export const ingestPayloadSchema = z.object({
 
 export const reasoningEffortSchema = z.union([z.enum(REASONING_EFFORTS), z.literal("")]);
 
+export const httpUrlSchema = z
+  .string()
+  .url()
+  .refine(
+    (value) => {
+      try {
+        const protocol = new URL(value).protocol;
+        return protocol === "http:" || protocol === "https:";
+      } catch {
+        return false;
+      }
+    },
+    { message: "URL must use http:// or https://" },
+  );
+
+export const optionalHttpUrlSchema = z.union([httpUrlSchema, z.literal("")]);
+
 export const onboardingCredentialsSchema = z.object({
   timezone: z.string().min(1).optional(),
   typesafe_api_key: z.string().optional(),
   jev_model: z.string().min(1).optional(),
-  llm_base_url: z.string().url().optional(),
+  llm_base_url: httpUrlSchema.optional(),
   llm_api_key: z.string().optional(),
   llm_strong_model: z.string().min(1).optional(),
   llm_audit_model: z.string().min(1).optional(),
   llm_strong_reasoning_effort: reasoningEffortSchema.optional(),
   llm_audit_reasoning_effort: reasoningEffortSchema.optional(),
-  llm_audit_base_url: z.string().optional(),
+  llm_audit_base_url: optionalHttpUrlSchema.optional(),
   llm_audit_api_key: z.string().optional(),
 });
 
@@ -152,8 +169,8 @@ export const settingsPatchSchema = z.object({
   llm_strong_model: z.string().min(1).optional(),
   llm_audit_reasoning_effort: reasoningEffortSchema.optional(),
   llm_strong_reasoning_effort: reasoningEffortSchema.optional(),
-  llm_base_url: z.string().url().optional(),
-  llm_audit_base_url: z.string().optional(),
+  llm_base_url: httpUrlSchema.optional(),
+  llm_audit_base_url: optionalHttpUrlSchema.optional(),
   model_pricing: modelPricingMapSchema.optional(),
 });
 

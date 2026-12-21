@@ -135,4 +135,69 @@ describe("MemoryRepository invariants", () => {
     expect(await repo.hasSeen("x", "fresh_seen")).toBe(true);
     expect(await repo.listUsageLogs()).toHaveLength(1);
   });
+
+  test("enforces lock on updateSession, slug uniqueness, trimmed feedback, and nowIso check", async () => {
+    const repo = new MemoryRepository();
+    const s1 = await repo.createSession({
+      window_label: "morning",
+      status: "running",
+      feed_mode: "for_you",
+      post_cap: 20,
+      started_at: "2026-12-20T01:00:00.000Z",
+      ended_at: null,
+      posts_harvested: 0,
+      posts_scored: 0,
+      schema_drift_events: 0,
+      error_message: "",
+      drift_alert: false,
+    });
+    const s2 = await repo.createSession({
+      window_label: "manual",
+      status: "failed",
+      feed_mode: "for_you",
+      post_cap: 20,
+      started_at: "2026-12-20T02:00:00.000Z",
+      ended_at: "2026-12-20T02:01:00.000Z",
+      posts_harvested: 0,
+      posts_scored: 0,
+      schema_drift_events: 0,
+      error_message: "boom",
+      drift_alert: false,
+    });
+
+    await expect(repo.updateSession(s2.id, { status: "running" })).rejects.toThrow(
+      /Single-browser lock/,
+    );
+    await repo.updateSession(s1.id, { status: "completed" });
+
+    await repo.upsertPost(makePost({ external_id: "ws_note", user_note: "   " }));
+    const realNote = await repo.upsertPost(
+      makePost({ external_id: "real_note", user_note: "keep" }),
+    );
+    const unaudited = await repo.listUnauditedFeedbackPosts();
+    expect(unaudited.map((p) => p.id)).toEqual([realNote.id]);
+
+    const r1 = await repo.createWatchlistRule({
+      slug: "alpha",
+      user_intent: "Alpha",
+      jev_instructions: "Find alpha.",
+      criteria_true: "true",
+      criteria_false: "false",
+      threshold: 0.7,
+      require_upcoming: false,
+      enabled: true,
+    });
+    const r2 = await repo.createWatchlistRule({
+      slug: "beta",
+      user_intent: "Beta",
+      jev_instructions: "Find beta.",
+      criteria_true: "true",
+      criteria_false: "false",
+      threshold: 0.7,
+      require_upcoming: false,
+      enabled: true,
+    });
+    await expect(repo.updateWatchlistRule(r2.id, { slug: r1.slug })).rejects.toThrow(/Duplicate/);
+    await expect(repo.pruneExpiredData("not-a-date", 14, 30)).rejects.toThrow(/Invalid nowIso/);
+  });
 });

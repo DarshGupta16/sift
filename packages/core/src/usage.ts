@@ -9,7 +9,7 @@ import type {
 } from "./types";
 
 export function isModelPriced(model: string, pricing: ModelPricingMap): boolean {
-  return model in pricing;
+  return Object.hasOwn(pricing, model);
 }
 
 /**

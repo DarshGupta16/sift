@@ -25,7 +25,15 @@ export interface CredentialEnv {
 
 function tryDecrypt(enc: string, key: string | undefined): string {
   if (!enc) return "";
-  return decryptSecret(enc, key);
+  try {
+    return decryptSecret(enc, key);
+  } catch (err) {
+    console.warn(
+      "[sift/core] Failed to decrypt stored secret:",
+      err instanceof Error ? err.message : String(err),
+    );
+    return "";
+  }
 }
 
 function pickSecret(
@@ -98,9 +106,9 @@ export function resolveCredentials(
     llmAuditModel: settings.llm_audit_model || env.DEFAULT_LLM_AUDIT_MODEL || "gpt-4o-mini",
     llmStrongModel: settings.llm_strong_model || env.DEFAULT_LLM_STRONG_MODEL || "gpt-4o",
     llmAuditReasoningEffort:
-      settings.llm_audit_reasoning_effort ?? env.DEFAULT_LLM_AUDIT_REASONING_EFFORT ?? "",
+      settings.llm_audit_reasoning_effort || env.DEFAULT_LLM_AUDIT_REASONING_EFFORT || "",
     llmStrongReasoningEffort:
-      settings.llm_strong_reasoning_effort ?? env.DEFAULT_LLM_STRONG_REASONING_EFFORT ?? "",
+      settings.llm_strong_reasoning_effort || env.DEFAULT_LLM_STRONG_REASONING_EFFORT || "",
   };
 }
 

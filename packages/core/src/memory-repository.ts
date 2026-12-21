@@ -54,13 +54,14 @@ export class MemoryRepository implements SiftRepository {
 
   async upsertPost(input: Omit<PostRecord, "id"> & { id?: string }): Promise<PostRecord> {
     const existing = await this.getPostByExternalId(input.source, input.external_id);
+    const { id: _ignored, ...rest } = input;
     if (existing) {
-      const updated: PostRecord = { ...existing, ...structuredClone(input), id: existing.id };
+      const updated: PostRecord = { ...existing, ...structuredClone(rest), id: existing.id };
       this.posts.set(existing.id, updated);
       return structuredClone(updated);
     }
-    const id = input.id ?? this.nextId("post");
-    const created: PostRecord = { ...structuredClone(input), id };
+    const id = this.nextId("post");
+    const created: PostRecord = { ...structuredClone(rest), id };
     this.posts.set(id, created);
     return structuredClone(created);
   }
@@ -193,6 +194,13 @@ export class MemoryRepository implements SiftRepository {
   ): Promise<WatchlistRuleRecord> {
     const existing = this.watchlistRules.get(id);
     if (!existing) throw new Error(`Watchlist rule not found: ${id}`);
+    if (patch.slug && patch.slug !== existing.slug) {
+      for (const row of this.watchlistRules.values()) {
+        if (row.id !== id && row.slug === patch.slug) {
+          throw new Error(`Duplicate watchlist rule slug: ${patch.slug}`);
+        }
+      }
+    }
     const updated: WatchlistRuleRecord = { ...existing, ...structuredClone(patch), id };
     this.watchlistRules.set(id, updated);
     return structuredClone(updated);
@@ -257,7 +265,9 @@ export class MemoryRepository implements SiftRepository {
   }
 
   async getRunningSession(): Promise<SessionRecord | null> {
-    const running = [...this.sessions.values()].find((s) => s.status === "running");
+    const running = [...this.sessions.values()]
+      .filter((s) => s.status === "running")
+      .sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
     return running ? structuredClone(running) : null;
   }
 
@@ -291,6 +301,12 @@ export class MemoryRepository implements SiftRepository {
   ): Promise<SessionRecord> {
     const existing = this.sessions.get(id);
     if (!existing) throw new Error(`Session not found: ${id}`);
+    if (patch.status === "running") {
+      const running = await this.getRunningSession();
+      if (running && running.id !== id) {
+        throw new Error(`Single-browser lock active: session ${running.id} is already running.`);
+      }
+    }
     const updated: SessionRecord = { ...existing, ...structuredClone(patch), id };
     this.sessions.set(id, updated);
     return structuredClone(updated);
@@ -369,8 +385,13 @@ export class MemoryRepository implements SiftRepository {
     seenTtlDays: number,
   ): Promise<PruneResult> {
     const nowMs = Date.parse(nowIso);
-    const postCutoffIso = new Date(nowMs - postTtlDays * 86_400_000).toISOString();
-    const seenCutoffIso = new Date(nowMs - seenTtlDays * 86_400_000).toISOString();
+    if (Number.isNaN(nowMs)) {
+      throw new Error(`Invalid nowIso timestamp: ${nowIso}`);
+    }
+    const safePostTtlDays = Math.max(0, postTtlDays);
+    const safeSeenTtlDays = Math.max(0, seenTtlDays);
+    const postCutoffIso = new Date(nowMs - safePostTtlDays * 86_400_000).toISOString();
+    const seenCutoffIso = new Date(nowMs - safeSeenTtlDays * 86_400_000).toISOString();
 
     let postsDeleted = 0;
     for (const [id, post] of [...this.posts.entries()]) {

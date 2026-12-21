@@ -1,5 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { normalizeMainFocus } from "../brief";
+import { getLocalDateString, getUtcRangeForLocalDate, normalizeMainFocus } from "../brief";
+
+describe("brief date helpers", () => {
+  test("getLocalDateString formats date in IANA timezone and falls back on invalid timezone", () => {
+    const instant = new Date("2026-12-20T20:00:00.000Z");
+    expect(getLocalDateString(instant, "Asia/Kolkata")).toBe("2026-12-21");
+    expect(getLocalDateString(instant, "UTC")).toBe("2026-12-20");
+    expect(getLocalDateString(instant, "Invalid/Zone")).toBe("2026-12-20");
+  });
+
+  test("getUtcRangeForLocalDate computes exact local calendar day UTC bounds", () => {
+    const range = getUtcRangeForLocalDate("2026-12-20", "Asia/Kolkata");
+    expect(range.sinceIso).toBe("2026-12-19T18:30:00.000Z");
+    expect(range.untilIso).toBe("2026-12-20T18:30:00.000Z");
+  });
+});
 
 describe("brief main focus normalization", () => {
   test("drops unknown post_ids, deduplicates, and caps at 4", () => {

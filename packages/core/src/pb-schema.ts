@@ -213,9 +213,29 @@ function buildCollectionDefs(sessionCollectionId: string): CollectionDef[] {
   ];
 }
 
+function isNotFoundError(err: unknown): boolean {
+  if (typeof err === "object" && err !== null && "status" in err) {
+    return (err as { status?: number }).status === 404;
+  }
+  return false;
+}
+
 async function upsertCollection(pb: PocketBase, def: CollectionDef): Promise<string> {
+  let existing: { id: string; fields?: Record<string, unknown>[]; indexes?: string[] } | null =
+    null;
   try {
-    const existing = await pb.collections.getOne(def.name);
+    existing = (await pb.collections.getOne(def.name)) as {
+      id: string;
+      fields?: Record<string, unknown>[];
+      indexes?: string[];
+    };
+  } catch (err) {
+    if (!isNotFoundError(err)) {
+      throw err;
+    }
+  }
+
+  if (existing) {
     const existingFields = Array.isArray(existing.fields) ? existing.fields : [];
     const existingNames = new Set(
       existingFields.map((f: Record<string, unknown>) => String(f.name ?? "")),
@@ -231,20 +251,20 @@ async function upsertCollection(pb: PocketBase, def: CollectionDef): Promise<str
       indexes: def.indexes ?? existing.indexes ?? [],
     });
     return existing.id;
-  } catch {
-    const created = await pb.collections.create({
-      name: def.name,
-      type: "base",
-      listRule: null,
-      viewRule: null,
-      createRule: null,
-      updateRule: null,
-      deleteRule: null,
-      fields: def.fields,
-      indexes: def.indexes ?? [],
-    });
-    return created.id;
   }
+
+  const created = await pb.collections.create({
+    name: def.name,
+    type: "base",
+    listRule: null,
+    viewRule: null,
+    createRule: null,
+    updateRule: null,
+    deleteRule: null,
+    fields: def.fields,
+    indexes: def.indexes ?? [],
+  });
+  return created.id;
 }
 
 /**

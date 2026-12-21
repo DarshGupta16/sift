@@ -5,15 +5,16 @@ services:
       dockerfile: apps/web/Dockerfile
     restart: unless-stopped
     ports:
-      - "${PUBLIC_PORT:-3000}:3000"
+      - "127.0.0.1:${PUBLIC_PORT:-3000}:3000"
       # Host loopback only for PocketBase Admin UI; LAN access is disabled.
       - "127.0.0.1:8090:8090"
     environment:
       PB_URL: http://127.0.0.1:8090
       PB_ADMIN_EMAIL: ${PB_ADMIN_EMAIL}
       PB_ADMIN_PASSWORD: ${PB_ADMIN_PASSWORD}
-      SIFT_ENCRYPTION_KEY: ${SIFT_ENCRYPTION_KEY:-}
+      SIFT_ENCRYPTION_KEY: ${SIFT_ENCRYPTION_KEY:?Set SIFT_ENCRYPTION_KEY in .env}
       WORKER_CONTROL_URL: http://worker:4100
+      WORKER_CONTROL_TOKEN: ${WORKER_CONTROL_TOKEN:-}
       WORKER_NOVNC_WS_URL: ws://worker:6080
       PORT: "3000"
       TZ: ${TZ:-UTC}
@@ -25,7 +26,9 @@ services:
       LLM_AUDIT_API_KEY: ${LLM_AUDIT_API_KEY:-}
       DEFAULT_JEV_MODEL: ${DEFAULT_JEV_MODEL:-jev-latest}
       DEFAULT_LLM_AUDIT_MODEL: ${DEFAULT_LLM_AUDIT_MODEL:-gpt-4o-mini}
+      DEFAULT_LLM_AUDIT_REASONING_EFFORT: ${DEFAULT_LLM_AUDIT_REASONING_EFFORT:-}
       DEFAULT_LLM_STRONG_MODEL: ${DEFAULT_LLM_STRONG_MODEL:-gpt-4o}
+      DEFAULT_LLM_STRONG_REASONING_EFFORT: ${DEFAULT_LLM_STRONG_REASONING_EFFORT:-}
     volumes:
       - pb_data:/pb/pb_data
     networks:
@@ -47,7 +50,6 @@ services:
       dockerfile: apps/worker/Dockerfile
     restart: unless-stopped
     shm_size: "2gb"
-    ipc: host
     init: true
     depends_on:
       app:
@@ -56,8 +58,9 @@ services:
       PB_URL: http://app:8090
       PB_ADMIN_EMAIL: ${PB_ADMIN_EMAIL}
       PB_ADMIN_PASSWORD: ${PB_ADMIN_PASSWORD}
-      SIFT_ENCRYPTION_KEY: ${SIFT_ENCRYPTION_KEY:-}
+      SIFT_ENCRYPTION_KEY: ${SIFT_ENCRYPTION_KEY:?Set SIFT_ENCRYPTION_KEY in .env}
       WORKER_INTERNAL_PORT: ${WORKER_INTERNAL_PORT:-4100}
+      WORKER_CONTROL_TOKEN: ${WORKER_CONTROL_TOKEN:-}
       TZ: ${TZ:-UTC}
       TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
       TYPESAFE_BASE_URL: ${TYPESAFE_BASE_URL:-https://api.typesafe.ai}
@@ -67,7 +70,9 @@ services:
       LLM_AUDIT_API_KEY: ${LLM_AUDIT_API_KEY:-}
       DEFAULT_JEV_MODEL: ${DEFAULT_JEV_MODEL:-jev-latest}
       DEFAULT_LLM_AUDIT_MODEL: ${DEFAULT_LLM_AUDIT_MODEL:-gpt-4o-mini}
+      DEFAULT_LLM_AUDIT_REASONING_EFFORT: ${DEFAULT_LLM_AUDIT_REASONING_EFFORT:-}
       DEFAULT_LLM_STRONG_MODEL: ${DEFAULT_LLM_STRONG_MODEL:-gpt-4o}
+      DEFAULT_LLM_STRONG_REASONING_EFFORT: ${DEFAULT_LLM_STRONG_REASONING_EFFORT:-}
     volumes:
       - chrome_profile:/data/chrome-profile
     # Internal-only ports (4100 control API, 6080 websockify/noVNC); no host exposure.

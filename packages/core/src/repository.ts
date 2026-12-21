@@ -139,7 +139,9 @@ export class PocketBaseRepository implements SiftRepository {
         '(feedback = "down" || (user_note != "" && user_note != null)) && feedback_audited = false',
       sort: "harvested_at",
     });
-    return result;
+    return result.filter(
+      (p) => p.feedback === "down" || (p.user_note !== null && p.user_note.trim().length > 0),
+    );
   }
 
   async markPostsFeedbackAudited(ids: string[]): Promise<void> {
@@ -243,16 +245,21 @@ export class PocketBaseRepository implements SiftRepository {
   ): Promise<TasteProfileRecord> {
     const existing = await this.listTasteProfiles();
     const nextVersion = (existing[0]?.version ?? 0) + 1;
+    // Create inactive first so a create failure never leaves 0 active rows.
+    const created = await this.pb.collection(COLLECTIONS.tasteProfile).create<TasteProfileRecord>({
+      ...input,
+      version: nextVersion,
+      is_active: false,
+    });
+    const activated = await this.pb
+      .collection(COLLECTIONS.tasteProfile)
+      .update<TasteProfileRecord>(created.id, { is_active: true });
     for (const row of existing) {
       if (row.is_active) {
         await this.pb.collection(COLLECTIONS.tasteProfile).update(row.id, { is_active: false });
       }
     }
-    return this.pb.collection(COLLECTIONS.tasteProfile).create<TasteProfileRecord>({
-      ...input,
-      version: nextVersion,
-      is_active: true,
-    });
+    return activated;
   }
 
   async getBriefByDate(briefDate: string): Promise<BriefRecord | null> {
@@ -322,6 +329,12 @@ export class PocketBaseRepository implements SiftRepository {
     id: string,
     patch: Partial<Omit<SessionRecord, "id">>,
   ): Promise<SessionRecord> {
+    if (patch.status === "running") {
+      const running = await this.getRunningSession();
+      if (running && running.id !== id) {
+        throw new Error(`Single-browser lock active: session ${running.id} is already running.`);
+      }
+    }
     return this.pb.collection(COLLECTIONS.sessions).update<SessionRecord>(id, patch);
   }
 
@@ -366,16 +379,23 @@ export class PocketBaseRepository implements SiftRepository {
   ): Promise<ParserMappingRecord> {
     const existing = await this.listParserMappings(input.target_endpoint);
     const nextVersion = (existing[0]?.version ?? 0) + 1;
+    // Create inactive first so a create failure never leaves 0 active rows.
+    const created = await this.pb
+      .collection(COLLECTIONS.parserMappings)
+      .create<ParserMappingRecord>({
+        ...input,
+        version: nextVersion,
+        is_active: false,
+      });
+    const activated = await this.pb
+      .collection(COLLECTIONS.parserMappings)
+      .update<ParserMappingRecord>(created.id, { is_active: true });
     for (const row of existing) {
       if (row.is_active) {
         await this.pb.collection(COLLECTIONS.parserMappings).update(row.id, { is_active: false });
       }
     }
-    return this.pb.collection(COLLECTIONS.parserMappings).create<ParserMappingRecord>({
-      ...input,
-      version: nextVersion,
-      is_active: true,
-    });
+    return activated;
   }
 
   async recordUsage(input: Omit<UsageLogRecord, "id" | "created">): Promise<UsageLogRecord> {
@@ -402,8 +422,13 @@ export class PocketBaseRepository implements SiftRepository {
     seenTtlDays: number,
   ): Promise<PruneResult> {
     const nowMs = Date.parse(nowIso);
-    const postCutoffIso = new Date(nowMs - postTtlDays * 86_400_000).toISOString();
-    const seenCutoffIso = new Date(nowMs - seenTtlDays * 86_400_000).toISOString();
+    if (Number.isNaN(nowMs)) {
+      throw new Error(`Invalid nowIso timestamp: ${nowIso}`);
+    }
+    const safePostTtlDays = Math.max(0, postTtlDays);
+    const safeSeenTtlDays = Math.max(0, seenTtlDays);
+    const postCutoffIso = new Date(nowMs - safePostTtlDays * 86_400_000).toISOString();
+    const seenCutoffIso = new Date(nowMs - safeSeenTtlDays * 86_400_000).toISOString();
 
     const oldPosts = await this.pb.collection(COLLECTIONS.posts).getFullList<PostRecord>({
       filter: `pinned = false && harvested_at < "${escapeFilterValue(postCutoffIso)}"`,

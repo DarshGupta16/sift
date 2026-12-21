@@ -12,9 +12,34 @@ const WORKER_NOVNC_WS_URL = (process.env.WORKER_NOVNC_WS_URL || "ws://worker:608
 const server = http.createServer(handler);
 const wss = new WebSocketServer({ noServer: true });
 
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+function isAllowedUpgradeOrigin(req: http.IncomingMessage): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  if (ALLOWED_ORIGINS.includes(origin)) return true;
+  try {
+    const originUrl = new URL(origin);
+    const reqHost = req.headers.host;
+    if (!reqHost) return false;
+    return originUrl.host === reqHost;
+  } catch {
+    return false;
+  }
+}
+
 server.on("upgrade", (req, socket, head) => {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
   if (url.pathname !== "/api/novnc/ws") {
+    socket.destroy();
+    return;
+  }
+
+  if (!isAllowedUpgradeOrigin(req)) {
+    socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
     socket.destroy();
     return;
   }
@@ -60,6 +85,9 @@ server.listen(PORT, HOST, () => {
 });
 
 function shutdown() {
+  for (const client of wss.clients) {
+    client.terminate();
+  }
   wss.close();
   server.close(() => process.exit(0));
 }

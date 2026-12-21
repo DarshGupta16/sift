@@ -71,13 +71,13 @@ async function submit(e: SubmitEvent) {
         max="0.95"
         step="0.05"
         bind:value={threshold}
-        class="w-28 accent-[#8c2d19]"
+        class="w-28 accent-[var(--sift-accent)]"
       />
       <span>{Math.round(threshold * 100)}%</span>
     </label>
 
     <label class="flex items-center gap-2 text-xs">
-      <input type="checkbox" bind:checked={requireUpcoming} class="accent-[#8c2d19]" />
+      <input type="checkbox" bind:checked={requireUpcoming} class="accent-[var(--sift-accent)]" />
       <span>Require open / upcoming only</span>
     </label>
 

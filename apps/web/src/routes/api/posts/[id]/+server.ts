@@ -25,7 +25,7 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 
   const patch: Record<string, unknown> = { ...parsed.data };
   // New actionable feedback resets audited flag so the next incremental audit inspects it.
-  if (parsed.data.feedback === "down" || (parsed.data.user_note && parsed.data.user_note.trim())) {
+  if (parsed.data.feedback === "down" || parsed.data.user_note?.trim()) {
     patch.feedback_audited = false;
   }
 

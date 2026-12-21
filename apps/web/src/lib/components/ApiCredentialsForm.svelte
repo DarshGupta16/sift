@@ -53,7 +53,10 @@ let testResults = $state<{
   llm_audit?: TestResult;
 } | null>(null);
 
+let initialized = false;
 $effect(() => {
+  if (initialized) return;
+  initialized = true;
   jevModel = credentials.jev_model;
   llmBaseUrl = credentials.llm_base_url;
   llmStrongModel = credentials.llm_strong_model;

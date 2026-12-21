@@ -11,7 +11,10 @@ let postCap = $state(40);
 let busy = $state(false);
 let actionError = $state("");
 
+let initialized = false;
 $effect(() => {
+  if (initialized) return;
+  initialized = true;
   feedMode = data.feedMode;
   postCap = data.postCap;
 });
@@ -42,8 +45,15 @@ async function abortSession() {
   busy = true;
   actionError = "";
   try {
-    await fetch("/api/sessions/abort", { method: "POST" });
+    const res = await fetch("/api/sessions/abort", { method: "POST" });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      actionError = body.error || "Could not abort session.";
+      return;
+    }
     await invalidateAll();
+  } catch (err) {
+    actionError = err instanceof Error ? err.message : "Network error.";
   } finally {
     busy = false;
   }
@@ -61,6 +71,7 @@ async function abortSession() {
 
     <div class="flex flex-wrap items-center gap-3">
       <select
+        aria-label="Feed mode"
         bind:value={feedMode}
         disabled={isRunning}
         class="sift-input rounded px-3 py-1.5 text-xs font-mono"

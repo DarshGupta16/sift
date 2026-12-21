@@ -6,7 +6,7 @@ import {
 } from "@sift/core";
 import { json } from "@sveltejs/kit";
 import { z } from "zod";
-import { getMaskedCredentials } from "$lib/server/credentials";
+import { sanitizeSettingsResponse } from "$lib/server/credentials";
 import { getRepo } from "$lib/server/repo";
 import type { RequestHandler } from "./$types";
 
@@ -23,21 +23,6 @@ const settingsPatchSchema = z.object({
   kinematics_config: kinematicsConfigSchema.optional(),
   model_pricing: modelPricingMapSchema.optional(),
 });
-
-function sanitizeSettingsResponse(
-  settings: Awaited<ReturnType<Awaited<ReturnType<typeof getRepo>>["getSettings"]>>,
-) {
-  const {
-    typesafe_api_key_enc: _t,
-    llm_api_key_enc: _l,
-    llm_audit_api_key_enc: _a,
-    ...safe
-  } = settings;
-  return {
-    ...safe,
-    credentials: getMaskedCredentials(settings),
-  };
-}
 
 export const GET: RequestHandler = async () => {
   const repo = await getRepo();

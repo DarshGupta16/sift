@@ -8,9 +8,27 @@ export const GET: RequestHandler = async ({ url }) => {
   const limitParam = url.searchParams.get("limit");
   const pinnedParam = url.searchParams.get("pinned");
 
+  let minRelevance: number | undefined;
+  if (minRelParam !== null) {
+    const parsedMin = Number(minRelParam);
+    if (!Number.isFinite(parsedMin)) {
+      return json({ error: "Invalid min_relevance query parameter" }, { status: 400 });
+    }
+    minRelevance = parsedMin;
+  }
+
+  let limit = 60;
+  if (limitParam !== null) {
+    const parsedLimit = Number(limitParam);
+    if (!Number.isFinite(parsedLimit)) {
+      return json({ error: "Invalid limit query parameter" }, { status: 400 });
+    }
+    limit = Math.min(200, Math.max(1, Math.trunc(parsedLimit)));
+  }
+
   const posts = await repo.listPosts({
-    min_relevance: minRelParam !== null ? Number(minRelParam) : undefined,
-    limit: limitParam !== null ? Math.min(200, Math.max(1, Number(limitParam))) : 60,
+    min_relevance: minRelevance,
+    limit,
     pinned: pinnedParam === "true" ? true : pinnedParam === "false" ? false : undefined,
   });
 

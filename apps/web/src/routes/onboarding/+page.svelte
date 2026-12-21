@@ -2,11 +2,12 @@
 import type { FeedMode, ScheduleWindow } from "@sift/core";
 import { onDestroy, onMount } from "svelte";
 import { goto, invalidateAll } from "$app/navigation";
-import ApiCredentialsForm from "$lib/components/ApiCredentialsForm.svelte";
-import NoVncViewer from "$lib/components/NoVncViewer.svelte";
+import OnboardingAuthStep from "$lib/components/onboarding/OnboardingAuthStep.svelte";
+import OnboardingProfileStep from "$lib/components/onboarding/OnboardingProfileStep.svelte";
+import OnboardingScheduleStep from "$lib/components/onboarding/OnboardingScheduleStep.svelte";
+import OnboardingSystemStep from "$lib/components/onboarding/OnboardingSystemStep.svelte";
+import OnboardingWatchlistStep from "$lib/components/onboarding/OnboardingWatchlistStep.svelte";
 import ThemeToggle from "$lib/components/ThemeToggle.svelte";
-import WatchlistForm from "$lib/components/WatchlistForm.svelte";
-import WindowEditor from "$lib/components/WindowEditor.svelte";
 
 let { data } = $props();
 
@@ -19,6 +20,11 @@ const STEPS = [
 ] as const;
 
 type StepId = (typeof STEPS)[number]["id"];
+const VALID_STEP_IDS = new Set<string>(STEPS.map((s) => s.id));
+
+function parseStep(value: unknown): StepId {
+  return typeof value === "string" && VALID_STEP_IDS.has(value) ? (value as StepId) : "system";
+}
 
 let step = $state<StepId>("system");
 let timezone = $state("UTC");
@@ -28,6 +34,7 @@ let scoutInstructions = $state("");
 let windows = $state<ScheduleWindow[]>([]);
 let feedMode = $state<FeedMode>("for_you");
 let postCap = $state(40);
+let initialized = false;
 
 let busy = $state(false);
 let bootstrapRunning = $state(false);
@@ -66,10 +73,10 @@ function startBootstrapPolling() {
   bootstrapPollTimer = setInterval(async () => {
     try {
       const healthRes = await fetch("/api/health");
-      if (!healthRes.ok) return;
-      const health = (await healthRes.json()) as {
+      const health = (await healthRes.json().catch(() => null)) as {
         worker?: { running_session_id?: string | null };
-      };
+      } | null;
+      if (!health) return;
       if (health.worker?.running_session_id) {
         bootstrapRunning = true;
         return;
@@ -96,22 +103,27 @@ onDestroy(() => {
 });
 
 $effect(() => {
+  if (initialized) return;
+  initialized = true;
+  step = parseStep(data.settings.onboarding_step);
   timezone = data.settings.timezone || "UTC";
   windows = data.settings.schedule_windows;
   feedMode = data.settings.feed_mode;
   postCap = data.settings.session_post_cap;
-  if (data.activeProfile && !humanSummary) {
+  if (data.activeProfile) {
     humanSummary = data.activeProfile.human_summary;
     scoutInstructions = data.activeProfile.telegraphic_instructions;
   }
 });
 
 onMount(() => {
-  try {
-    const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (detected) timezone = detected;
-  } catch {
-    // Keep server default timezone.
+  if (!data.settings.timezone || data.settings.timezone === "UTC") {
+    try {
+      const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (detected) timezone = detected;
+    } catch {
+      // Keep server default timezone.
+    }
   }
 });
 
@@ -120,11 +132,18 @@ async function goToStep(next: StepId) {
   step = next;
   statusMsg = "";
   errorMsg = "";
-  await fetch("/api/onboarding/step", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ step: next }),
-  });
+  try {
+    const res = await fetch("/api/onboarding/step", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ step: next }),
+    });
+    if (!res.ok) {
+      errorMsg = "Could not persist onboarding progress.";
+    }
+  } catch (err) {
+    errorMsg = err instanceof Error ? err.message : "Could not persist onboarding progress.";
+  }
 }
 
 async function openXLogin() {
@@ -133,12 +152,14 @@ async function openXLogin() {
   statusMsg = "";
   try {
     const res = await fetch("/api/browser/open-login", { method: "POST" });
-    const body = (await res.json()) as { error?: string };
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
     if (!res.ok) {
       errorMsg = body.error || "Could not open X login page.";
     } else {
       statusMsg = "Sign into X inside the viewer below, then click Verify Login.";
     }
+  } catch (err) {
+    errorMsg = err instanceof Error ? err.message : "Could not open X login page.";
   } finally {
     busy = false;
   }
@@ -150,7 +171,7 @@ async function verifyLogin() {
   statusMsg = "";
   try {
     const res = await fetch("/api/browser/verify-auth", { method: "POST" });
-    const body = (await res.json()) as {
+    const body = (await res.json().catch(() => ({}))) as {
       authenticated?: boolean;
       reason?: string;
       error?: string;
@@ -162,6 +183,8 @@ async function verifyLogin() {
       errorMsg =
         body.reason || body.error || "Login not detected yet. Complete sign-in and try again.";
     }
+  } catch (err) {
+    errorMsg = err instanceof Error ? err.message : "Login verification failed.";
   } finally {
     busy = false;
   }
@@ -173,7 +196,7 @@ async function startBootstrapScrape() {
   statusMsg = "";
   try {
     const res = await fetch("/api/sessions/bootstrap", { method: "POST" });
-    const body = (await res.json()) as { error?: string };
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
     if (!res.ok) {
       errorMsg = body.error || "Could not start bootstrap scrape.";
       if (res.status === 409) {
@@ -184,6 +207,8 @@ async function startBootstrapScrape() {
         "Bootstrap scrape running. Watch the live browser below — your draft will populate automatically when done.";
       startBootstrapPolling();
     }
+  } catch (err) {
+    errorMsg = err instanceof Error ? err.message : "Could not start bootstrap scrape.";
   } finally {
     busy = false;
   }
@@ -199,7 +224,7 @@ async function compileManualProfile() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ description: manualDesc }),
     });
-    const body = (await res.json()) as {
+    const body = (await res.json().catch(() => ({}))) as {
       profile?: { human_summary: string; telegraphic_instructions: string };
       error?: string;
     };
@@ -211,6 +236,8 @@ async function compileManualProfile() {
     scoutInstructions = body.profile.telegraphic_instructions;
     statusMsg = "Draft compiled. Review, edit if needed, and confirm.";
     await invalidateAll();
+  } catch (err) {
+    errorMsg = err instanceof Error ? err.message : "Manual profile compilation failed.";
   } finally {
     busy = false;
   }
@@ -230,11 +257,14 @@ async function confirmProfile() {
       }),
     });
     if (!res.ok) {
-      errorMsg = "Both summary and scout instructions are required.";
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      errorMsg = body.error || "Both summary and scout instructions are required.";
       return;
     }
     await invalidateAll();
     await goToStep("watchlist");
+  } catch (err) {
+    errorMsg = err instanceof Error ? err.message : "Failed to save profile.";
   } finally {
     busy = false;
   }
@@ -244,7 +274,7 @@ async function finish(runFirstSession: boolean) {
   busy = true;
   errorMsg = "";
   try {
-    await fetch("/api/settings", {
+    const settingsRes = await fetch("/api/settings", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -254,6 +284,11 @@ async function finish(runFirstSession: boolean) {
         session_post_cap: postCap,
       }),
     });
+    if (!settingsRes.ok) {
+      const body = (await settingsRes.json().catch(() => ({}))) as { error?: string };
+      errorMsg = body.error || "Failed to save schedule settings.";
+      return;
+    }
 
     const res = await fetch("/api/onboarding/complete", {
       method: "POST",
@@ -261,10 +296,13 @@ async function finish(runFirstSession: boolean) {
       body: JSON.stringify({ run_first_session: runFirstSession }),
     });
     if (!res.ok) {
-      errorMsg = "Failed to finalize onboarding.";
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      errorMsg = body.error || "Failed to finalize onboarding.";
       return;
     }
     await goto(runFirstSession ? "/browser" : "/");
+  } catch (err) {
+    errorMsg = err instanceof Error ? err.message : "Failed to finalize onboarding.";
   } finally {
     busy = false;
   }
@@ -311,225 +349,58 @@ async function finish(runFirstSession: boolean) {
   {/if}
 
   {#if step === "system"}
-    <section class="space-y-6">
-      <div class="flex flex-wrap gap-3 font-mono text-xs">
-        <span
-          class="px-2.5 py-1 rounded border"
-          style="border-color: {data.pbHealth.ok ? 'var(--sift-green)' : 'var(--sift-accent)'}; color: {data.pbHealth.ok ? 'var(--sift-green)' : 'var(--sift-accent)'};"
-        >
-          PocketBase: {data.pbHealth.ok ? "OK" : "Down"}
-        </span>
-        <span
-          class="px-2.5 py-1 rounded border"
-          style="border-color: {data.workerStatus.ok ? 'var(--sift-green)' : 'var(--sift-accent)'}; color: {data.workerStatus.ok ? 'var(--sift-green)' : 'var(--sift-accent)'};"
-        >
-          Worker: {data.workerStatus.ok ? "OK" : "Down"}
-        </span>
-        <span
-          class="px-2.5 py-1 rounded border"
-          style="border-color: {data.workerStatus.novnc_ready ? 'var(--sift-green)' : 'var(--sift-amber)'}; color: {data.workerStatus.novnc_ready ? 'var(--sift-green)' : 'var(--sift-amber)'};"
-        >
-          Chromium / noVNC: {data.workerStatus.novnc_ready ? "Ready" : "Pending"}
-        </span>
-      </div>
-
-      <label class="block max-w-xs space-y-1">
-        <span class="font-mono text-xs uppercase tracking-wider" style="color: var(--sift-muted);">
-          Timezone (governs schedule & brief date)
-        </span>
-        <input type="text" bind:value={timezone} class="sift-input w-full rounded px-3 py-2 font-mono text-xs" />
-      </label>
-
-      <div class="sift-surface rounded p-6">
-        <ApiCredentialsForm
-          credentials={data.credentials}
-          hasEncryptionKey={data.hasEncryptionKey}
-          onSaved={() => void invalidateAll()}
-        />
-      </div>
-
-      <div class="flex justify-end">
-        <button type="button" onclick={() => void goToStep("auth")} class="sift-btn-primary rounded px-5 py-2 text-sm font-medium">
-          Continue to X Login →
-        </button>
-      </div>
-    </section>
+    <OnboardingSystemStep
+      pbOk={data.pbHealth.ok}
+      workerOk={data.workerStatus.ok}
+      novncReady={Boolean(data.workerStatus.novnc_ready)}
+      {timezone}
+      credentials={data.credentials}
+      hasEncryptionKey={data.hasEncryptionKey}
+      onTimezoneChange={(v) => (timezone = v)}
+      onCredentialsSaved={() => void invalidateAll()}
+      onNext={() => void goToStep("auth")}
+    />
   {:else if step === "auth"}
-    <section class="space-y-5">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <p class="text-sm max-w-xl" style="color: var(--sift-muted);">
-          Log into <code>x.com</code> directly inside the embedded browser below. Your session stays inside your self-hosted Docker volume.
-        </p>
-        <div class="flex gap-2">
-          <button type="button" disabled={busy} onclick={openXLogin} class="sift-btn-secondary rounded px-3.5 py-1.5 text-xs font-mono">
-            Open X Login
-          </button>
-          <button type="button" disabled={busy} onclick={verifyLogin} class="sift-btn-primary rounded px-3.5 py-1.5 text-xs font-mono">
-            Verify Login
-          </button>
-        </div>
-      </div>
-
-      <NoVncViewer viewOnly={false} heightClass="h-[480px]" />
-
-      <div class="flex justify-between">
-        <button type="button" onclick={() => void goToStep("system")} class="sift-btn-secondary rounded px-4 py-2 text-sm">
-          ← Back
-        </button>
-        <button type="button" onclick={() => void goToStep("profile")} class="sift-btn-primary rounded px-5 py-2 text-sm font-medium">
-          Continue to Taste Profile →
-        </button>
-      </div>
-    </section>
+    <OnboardingAuthStep
+      {busy}
+      onOpenLogin={openXLogin}
+      onVerifyLogin={verifyLogin}
+      onBack={() => void goToStep("system")}
+      onNext={() => void goToStep("profile")}
+    />
   {:else if step === "profile"}
-    <section class="space-y-6">
-      <div class="grid gap-6 md:grid-cols-2">
-        <div class="sift-surface rounded p-5 space-y-3">
-          <h2 class="font-serif text-xl font-medium">Recommended: Scrape History</h2>
-          <p class="text-sm" style="color: var(--sift-muted);">
-            Read-only pass over up to ~150 Likes, Bookmarks, and Reposts to infer what you value.
-          </p>
-          <button type="button" disabled={busy || bootstrapRunning} onclick={startBootstrapScrape} class="sift-btn-secondary rounded px-4 py-2 text-sm">
-            {bootstrapRunning ? "Scraping..." : "Start Bootstrap Scrape"}
-          </button>
-        </div>
-
-        <div class="sift-surface rounded p-5 space-y-3">
-          <h2 class="font-serif text-xl font-medium">Fallback: Describe Interests</h2>
-          <textarea
-            bind:value={manualDesc}
-            rows={3}
-            placeholder="e.g., Distributed systems, databases, open-weight ML research, compiler engineering. Skip engagement bait and generic crypto hype."
-            class="sift-input w-full rounded px-3 py-2 text-sm"
-          ></textarea>
-          <button
-            type="button"
-            disabled={busy || manualDesc.trim().length < 10}
-            onclick={compileManualProfile}
-            class="sift-btn-primary rounded px-4 py-2 text-sm"
-          >
-            Compile Draft
-          </button>
-        </div>
-      </div>
-
-      <div class="space-y-2">
-        <div class="flex items-center justify-between">
-          <p class="font-mono text-xs uppercase tracking-wider" style="color: var(--sift-muted);">
-            Live Browser View (read-only)
-          </p>
-          {#if bootstrapRunning}
-            <span class="font-mono text-xs" style="color: var(--sift-amber);">
-              Session running…
-            </span>
-          {/if}
-        </div>
-        <NoVncViewer viewOnly={true} heightClass="h-[420px]" />
-      </div>
-
-      <div class="space-y-4 border-t sift-rule pt-6">
-        <h3 class="font-serif text-xl font-medium">Review & Confirm Profile</h3>
-        <label class="block space-y-1">
-          <span class="font-mono text-xs uppercase tracking-wider" style="color: var(--sift-muted);">
-            Human Summary
-          </span>
-          <textarea bind:value={humanSummary} rows={3} class="sift-input w-full rounded px-3 py-2 text-sm"></textarea>
-        </label>
-        <label class="block space-y-1">
-          <span class="font-mono text-xs uppercase tracking-wider" style="color: var(--sift-muted);">
-            Scout Instructions (CNL)
-          </span>
-          <textarea bind:value={scoutInstructions} rows={5} class="sift-input w-full rounded px-3 py-2 font-mono text-xs"></textarea>
-        </label>
-      </div>
-
-      <div class="flex justify-between">
-        <button type="button" onclick={() => void goToStep("auth")} class="sift-btn-secondary rounded px-4 py-2 text-sm">
-          ← Back
-        </button>
-        <button
-          type="button"
-          disabled={busy || !humanSummary.trim() || !scoutInstructions.trim()}
-          onclick={confirmProfile}
-          class="sift-btn-primary rounded px-5 py-2 text-sm font-medium"
-        >
-          Confirm Profile & Continue →
-        </button>
-      </div>
-    </section>
+    <OnboardingProfileStep
+      {busy}
+      {bootstrapRunning}
+      {manualDesc}
+      {humanSummary}
+      {scoutInstructions}
+      onManualDescChange={(v) => (manualDesc = v)}
+      onHumanSummaryChange={(v) => (humanSummary = v)}
+      onScoutInstructionsChange={(v) => (scoutInstructions = v)}
+      onStartBootstrap={startBootstrapScrape}
+      onCompileManual={compileManualProfile}
+      onConfirm={confirmProfile}
+      onBack={() => void goToStep("auth")}
+    />
   {:else if step === "watchlist"}
-    <section class="space-y-6">
-      <p class="text-sm" style="color: var(--sift-muted);">
-        Optional: add plain-English radar rules for time-sensitive opportunities, events, or releases. These bypass the main relevance cutoff.
-      </p>
-
-      <div class="sift-surface rounded p-5">
-        <WatchlistForm compact onCreated={() => void invalidateAll()} />
-      </div>
-
-      {#if data.rules.length > 0}
-        <ul class="divide-y sift-rule">
-          {#each data.rules as rule (rule.id)}
-            <li class="py-3 text-sm">
-              <strong>{rule.user_intent}</strong>
-              <span class="font-mono text-xs ml-2" style="color: var(--sift-muted);">
-                watch_{rule.slug}
-              </span>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-
-      <div class="flex justify-between">
-        <button type="button" onclick={() => void goToStep("profile")} class="sift-btn-secondary rounded px-4 py-2 text-sm">
-          ← Back
-        </button>
-        <button type="button" onclick={() => void goToStep("schedule")} class="sift-btn-primary rounded px-5 py-2 text-sm font-medium">
-          {data.rules.length > 0 ? "Continue to Schedule →" : "Skip for now →"}
-        </button>
-      </div>
-    </section>
+    <OnboardingWatchlistStep
+      rules={data.rules}
+      onCreated={() => void invalidateAll()}
+      onBack={() => void goToStep("profile")}
+      onNext={() => void goToStep("schedule")}
+    />
   {:else}
-    <section class="space-y-6">
-      <WindowEditor windows={windows} onchange={(next) => (windows = next)} />
-
-      <div class="flex flex-wrap gap-6 text-sm">
-        <label class="block space-y-1">
-          <span class="font-mono text-xs uppercase tracking-wider" style="color: var(--sift-muted);">Feed Mode</span>
-          <select bind:value={feedMode} class="sift-input rounded px-3 py-2 font-mono text-xs">
-            <option value="for_you">For You</option>
-            <option value="both">For You + Following</option>
-          </select>
-        </label>
-        <label class="block space-y-1">
-          <span class="font-mono text-xs uppercase tracking-wider" style="color: var(--sift-muted);">Post Cap / Session</span>
-          <input type="number" min="1" max="300" bind:value={postCap} class="sift-input rounded px-3 py-2 font-mono text-xs w-24" />
-        </label>
-      </div>
-
-      <div class="flex flex-wrap items-center justify-between gap-3 border-t sift-rule pt-6">
-        <button type="button" onclick={() => void goToStep("watchlist")} class="sift-btn-secondary rounded px-4 py-2 text-sm">
-          ← Back
-        </button>
-        <div class="flex flex-wrap gap-3">
-          <button
-            type="button"
-            disabled={busy}
-            onclick={() => void finish(false)}
-            class="sift-btn-secondary rounded px-4 py-2 text-sm font-medium"
-          >
-            Finish & Wait for Schedule
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onclick={() => void finish(true)}
-            class="sift-btn-primary rounded px-5 py-2 text-sm font-medium"
-          >
-            Finish & Run First Session
-          </button>
-        </div>
-      </div>
-    </section>
+    <OnboardingScheduleStep
+      {windows}
+      {feedMode}
+      {postCap}
+      {busy}
+      onWindowsChange={(next) => (windows = next)}
+      onFeedModeChange={(next) => (feedMode = next)}
+      onPostCapChange={(next) => (postCap = next)}
+      onBack={() => void goToStep("watchlist")}
+      onFinish={(runFirst) => void finish(runFirst)}
+    />
   {/if}
 </div>

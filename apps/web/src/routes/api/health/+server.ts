@@ -13,6 +13,6 @@ export const GET: RequestHandler = async () => {
       worker,
       timestamp: new Date().toISOString(),
     },
-    { status: ok ? 200 : 200 },
+    { status: ok ? 200 : 503 },
   );
 };

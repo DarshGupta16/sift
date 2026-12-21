@@ -8,10 +8,18 @@ let { data } = $props();
 let summary = $state<UsageSummary | null>(null);
 let activeTimeframe = $state<UsageTimeframe>("daily");
 let loading = $state(false);
+let initialized = false;
 
 $effect(() => {
-  summary = data.summary;
-  activeTimeframe = data.timeframe;
+  if (!initialized) {
+    initialized = true;
+    summary = data.summary;
+    activeTimeframe = data.timeframe;
+    return;
+  }
+  if (activeTimeframe === data.timeframe) {
+    summary = data.summary;
+  }
 });
 
 async function selectTimeframe(tf: UsageTimeframe) {

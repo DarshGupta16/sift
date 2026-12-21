@@ -7,8 +7,11 @@ let { data } = $props();
 let threshold = $state(0.75);
 let limit = $state(25);
 let pinnedOnly = $state(false);
+let initialized = false;
 
 $effect(() => {
+  if (initialized) return;
+  initialized = true;
   threshold = data.defaultThreshold;
   limit = data.defaultLimit;
 });
@@ -39,7 +42,7 @@ let filteredPosts = $derived(
           max="0.95"
           step="0.05"
           bind:value={threshold}
-          class="w-28 accent-[#8c2d19]"
+          class="w-28 accent-[var(--sift-accent)]"
         />
         <span class="w-9">{Math.round(threshold * 100)}%</span>
       </label>
@@ -52,13 +55,13 @@ let filteredPosts = $derived(
           max="150"
           step="5"
           bind:value={limit}
-          class="w-28 accent-[#8c2d19]"
+          class="w-28 accent-[var(--sift-accent)]"
         />
         <span class="w-7">{limit}</span>
       </label>
 
       <label class="flex items-center gap-1.5">
-        <input type="checkbox" bind:checked={pinnedOnly} class="accent-[#8c2d19]" />
+        <input type="checkbox" bind:checked={pinnedOnly} class="accent-[var(--sift-accent)]" />
         <span>Pinned only</span>
       </label>
 

@@ -1,5 +1,5 @@
 import { json } from "@sveltejs/kit";
-import { workerClient } from "$lib/server/worker-client";
+import { WorkerHttpError, workerClient } from "$lib/server/worker-client";
 import type { RequestHandler } from "./$types";
 
 export const POST: RequestHandler = async () => {
@@ -8,7 +8,7 @@ export const POST: RequestHandler = async () => {
     return json(result, { status: 202 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to start bootstrap";
-    const status = message.toLowerCase().includes("already running") ? 409 : 502;
+    const status = err instanceof WorkerHttpError ? err.status : 502;
     return json({ ok: false, error: message }, { status });
   }
 };

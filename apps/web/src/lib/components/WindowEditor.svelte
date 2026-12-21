@@ -41,13 +41,14 @@ function addWindow() {
           type="checkbox"
           checked={win.enabled}
           onchange={(e) => updateWindow(i, { enabled: (e.currentTarget as HTMLInputElement).checked })}
-          class="accent-[#8c2d19]"
+          class="accent-[var(--sift-accent)]"
         />
         <span class="sr-only">Enable {win.label}</span>
       </label>
 
       <input
         type="text"
+        aria-label="Window label"
         value={win.label}
         oninput={(e) => updateWindow(i, { label: (e.currentTarget as HTMLInputElement).value })}
         class="sift-input rounded px-2.5 py-1 text-sm w-32"
@@ -57,6 +58,7 @@ function addWindow() {
       <div class="flex items-center gap-1.5 font-mono text-xs">
         <input
           type="time"
+          aria-label={`Start time for ${win.label}`}
           value={win.start_time}
           oninput={(e) => updateWindow(i, { start_time: (e.currentTarget as HTMLInputElement).value })}
           class="sift-input rounded px-2 py-1"
@@ -64,6 +66,7 @@ function addWindow() {
         <span style="color: var(--sift-muted);">–</span>
         <input
           type="time"
+          aria-label={`End time for ${win.label}`}
           value={win.end_time}
           oninput={(e) => updateWindow(i, { end_time: (e.currentTarget as HTMLInputElement).value })}
           class="sift-input rounded px-2 py-1"

@@ -5,6 +5,16 @@ const WORKER_CONTROL_URL = (process.env.WORKER_CONTROL_URL || "http://worker:410
   "",
 );
 
+export class WorkerHttpError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "WorkerHttpError";
+    this.status = status;
+  }
+}
+
 export interface WorkerStatus {
   ok: boolean;
   browser_ready?: boolean;
@@ -16,8 +26,10 @@ export interface WorkerStatus {
 
 export interface WorkerActionResponse {
   ok: boolean;
-  session_id?: string;
+  started?: boolean;
+  session_id?: string | null;
   authenticated?: boolean;
+  reason?: string;
   error?: string;
 }
 
@@ -26,18 +38,32 @@ async function callWorker<T>(
   options: RequestInit = {},
   timeoutMs = 15000,
 ): Promise<T> {
-  const response = await fetch(`${WORKER_CONTROL_URL}${path}`, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers ?? {}),
-    },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  const controlToken = process.env.WORKER_CONTROL_TOKEN?.trim();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(options.headers as Record<string, string> | undefined),
+  };
+  if (controlToken) {
+    headers.Authorization = `Bearer ${controlToken}`;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${WORKER_CONTROL_URL}${path}`, {
+      ...options,
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    throw new WorkerHttpError(err instanceof Error ? err.message : "Worker unreachable", 502);
+  }
 
   const data = (await response.json().catch(() => ({}))) as T & { error?: string };
   if (!response.ok) {
-    throw new Error(data.error || `Worker request failed (${response.status})`);
+    throw new WorkerHttpError(
+      data.error || `Worker request failed (${response.status})`,
+      response.status,
+    );
   }
   return data;
 }
@@ -48,19 +74,23 @@ export const workerClient = {
       const data = await callWorker<{
         ok?: boolean;
         browser_open?: boolean;
+        view_only?: boolean;
+        novnc_ready?: boolean;
         session_running?: boolean;
         running_session_id?: string | null;
       }>("/health", { method: "GET" }, 4000);
       return {
         ok: Boolean(data.ok),
         browser_ready: Boolean(data.browser_open),
-        novnc_ready: Boolean(data.ok),
+        view_only: Boolean(data.view_only),
+        novnc_ready: Boolean(data.novnc_ready ?? data.ok),
         running_session_id: data.running_session_id ?? null,
       };
     } catch (err) {
       return {
         ok: false,
         browser_ready: false,
+        view_only: false,
         novnc_ready: false,
         error: err instanceof Error ? err.message : "Worker unreachable",
       };

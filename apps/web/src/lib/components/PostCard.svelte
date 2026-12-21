@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { FeedbackValue, PostRecord } from "@sift/core";
-import { formatPct, formatShortDate } from "$lib/format";
+import { formatPct, formatShortDate, safeHref } from "$lib/format";
 
 interface Props {
   post: PostRecord;
@@ -15,28 +15,41 @@ let { post, timeZone, highlightReason = "", matchedRuleLabels = [], onUpdate }: 
 let expanded = $state(false);
 let noteOpen = $state(false);
 let noteDraft = $state("");
+let lastPostId = $state("");
 let saving = $state(false);
+let saveError = $state("");
 
 $effect(() => {
-  noteDraft = post.user_note ?? "";
+  if (post.id !== lastPostId || !noteOpen) {
+    lastPostId = post.id;
+    noteDraft = post.user_note ?? "";
+  }
 });
 
 async function patchPost(payload: {
   feedback?: FeedbackValue;
   user_note?: string | null;
   pinned?: boolean;
-}) {
+}): Promise<boolean> {
   saving = true;
+  saveError = "";
   try {
     const res = await fetch(`/api/posts/${post.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (res.ok) {
-      const updated = (await res.json()) as PostRecord;
-      onUpdate?.(updated);
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      saveError = body.error || "Could not save change.";
+      return false;
     }
+    const updated = (await res.json()) as PostRecord;
+    onUpdate?.(updated);
+    return true;
+  } catch (err) {
+    saveError = err instanceof Error ? err.message : "Network error.";
+    return false;
   } finally {
     saving = false;
   }
@@ -51,12 +64,15 @@ function togglePin() {
   void patchPost({ pinned: !post.pinned });
 }
 
-function saveNote() {
+async function saveNote() {
   const trimmed = noteDraft.trim();
-  void patchPost({ user_note: trimmed.length > 0 ? trimmed : null }).then(() => {
+  const ok = await patchPost({ user_note: trimmed.length > 0 ? trimmed : null });
+  if (ok) {
     noteOpen = false;
-  });
+  }
 }
+
+let postHref = $derived(safeHref(post.url));
 
 let hasLongContent = $derived(
   post.text.length > 360 || Boolean(post.article_text) || Boolean(post.quoted_text),
@@ -154,15 +170,18 @@ let displayText = $derived(
   {#if post.external_urls.length > 0}
     <div class="mt-2.5 flex flex-wrap gap-3">
       {#each post.external_urls.slice(0, 3) as url}
-        <a
-          href={url}
-          target="_blank"
-          rel="noopener noreferrer"
-          class="font-mono text-xs underline underline-offset-2 truncate max-w-xs"
-          style="color: var(--sift-accent);"
-        >
-          {url.replace(/^https?:\/\//, "")}
-        </a>
+        {@const href = safeHref(url)}
+        {#if href}
+          <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="font-mono text-xs underline underline-offset-2 truncate max-w-xs"
+            style="color: var(--sift-accent);"
+          >
+            {url.replace(/^https?:\/\//, "")}
+          </a>
+        {/if}
       {/each}
     </div>
   {/if}
@@ -217,17 +236,23 @@ let displayText = $derived(
           {expanded ? "Collapse" : "Expand"}
         </button>
       {/if}
-      <a
-        href={post.url}
-        target="_blank"
-        rel="noopener noreferrer"
-        class="font-mono text-xs underline underline-offset-2"
-        style="color: var(--sift-muted);"
-      >
-        Original ↗
-      </a>
+      {#if postHref}
+        <a
+          href={postHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="font-mono text-xs underline underline-offset-2"
+          style="color: var(--sift-muted);"
+        >
+          Original ↗
+        </a>
+      {/if}
     </div>
   </div>
+
+  {#if saveError}
+    <p class="mt-2 text-xs font-mono" style="color: var(--sift-accent);">{saveError}</p>
+  {/if}
 
   {#if noteOpen}
     <div class="mt-3 flex gap-2">

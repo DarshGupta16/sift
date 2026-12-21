@@ -1,4 +1,4 @@
-import { encryptSecret, REASONING_EFFORTS } from "@sift/core";
+import { encryptSecret, httpUrlSchema, optionalHttpUrlSchema, REASONING_EFFORTS } from "@sift/core";
 import { json } from "@sveltejs/kit";
 import { z } from "zod";
 import { getMaskedCredentials, hasEncryptionKey } from "$lib/server/credentials";
@@ -10,13 +10,13 @@ const reasoningEffortSchema = z.union([z.enum(REASONING_EFFORTS), z.literal("")]
 const credentialsSchema = z.object({
   typesafe_api_key: z.string().optional(),
   jev_model: z.string().min(1).optional(),
-  llm_base_url: z.string().url().optional(),
+  llm_base_url: httpUrlSchema.optional(),
   llm_api_key: z.string().optional(),
   llm_strong_model: z.string().min(1).optional(),
   llm_audit_model: z.string().min(1).optional(),
   llm_strong_reasoning_effort: reasoningEffortSchema.optional(),
   llm_audit_reasoning_effort: reasoningEffortSchema.optional(),
-  llm_audit_base_url: z.union([z.string().url(), z.literal("")]).optional(),
+  llm_audit_base_url: optionalHttpUrlSchema.optional(),
   llm_audit_api_key: z.string().optional(),
 });
 

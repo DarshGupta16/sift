@@ -5,18 +5,49 @@ import WatchlistForm from "$lib/components/WatchlistForm.svelte";
 
 let { data } = $props();
 
+let ruleError = $state("");
+let busyRuleIds = $state<Record<string, boolean>>({});
+
 async function toggleRule(id: string, enabled: boolean) {
-  await fetch(`/api/watchlist/${id}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ enabled }),
-  });
-  await invalidateAll();
+  if (busyRuleIds[id]) return;
+  ruleError = "";
+  busyRuleIds = { ...busyRuleIds, [id]: true };
+  try {
+    const res = await fetch(`/api/watchlist/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      ruleError = body.error || "Failed to update watchlist rule.";
+      return;
+    }
+    await invalidateAll();
+  } catch (err) {
+    ruleError = err instanceof Error ? err.message : "Network error.";
+  } finally {
+    busyRuleIds = { ...busyRuleIds, [id]: false };
+  }
 }
 
 async function deleteRule(id: string) {
-  await fetch(`/api/watchlist/${id}`, { method: "DELETE" });
-  await invalidateAll();
+  if (busyRuleIds[id]) return;
+  ruleError = "";
+  busyRuleIds = { ...busyRuleIds, [id]: true };
+  try {
+    const res = await fetch(`/api/watchlist/${id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      ruleError = body.error || "Failed to delete watchlist rule.";
+      return;
+    }
+    await invalidateAll();
+  } catch (err) {
+    ruleError = err instanceof Error ? err.message : "Network error.";
+  } finally {
+    busyRuleIds = { ...busyRuleIds, [id]: false };
+  }
 }
 </script>
 
@@ -63,6 +94,11 @@ async function deleteRule(id: string) {
         <h2 class="font-serif text-xl font-medium border-b sift-rule pb-2">
           Active Rules ({data.rules.length})
         </h2>
+        {#if ruleError}
+          <p class="text-xs rounded border px-3 py-2" style="color: var(--sift-accent); border-color: var(--sift-accent); background-color: var(--sift-accent-soft);">
+            {ruleError}
+          </p>
+        {/if}
         {#if data.rules.length === 0}
           <p class="text-sm" style="color: var(--sift-muted);">No rules defined yet.</p>
         {:else}
@@ -80,10 +116,12 @@ async function deleteRule(id: string) {
                   <label class="flex items-center gap-1.5 text-xs shrink-0">
                     <input
                       type="checkbox"
+                      aria-label={`Enable rule ${rule.slug}`}
+                      disabled={Boolean(busyRuleIds[rule.id])}
                       checked={rule.enabled}
                       onchange={(e) =>
                         void toggleRule(rule.id, (e.currentTarget as HTMLInputElement).checked)}
-                      class="accent-[#8c2d19]"
+                      class="accent-[var(--sift-accent)]"
                     />
                   </label>
                 </div>
@@ -92,8 +130,9 @@ async function deleteRule(id: string) {
                 </p>
                 <button
                   type="button"
+                  disabled={Boolean(busyRuleIds[rule.id])}
                   onclick={() => void deleteRule(rule.id)}
-                  class="font-mono text-[11px] underline underline-offset-2"
+                  class="font-mono text-[11px] underline underline-offset-2 disabled:opacity-50"
                   style="color: var(--sift-muted);"
                 >
                   Delete rule

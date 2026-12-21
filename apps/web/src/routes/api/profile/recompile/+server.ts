@@ -3,7 +3,7 @@ import { json } from "@sveltejs/kit";
 import { z } from "zod";
 import { createLlmClient } from "$lib/server/llm";
 import { getRepo } from "$lib/server/repo";
-import { workerClient } from "$lib/server/worker-client";
+import { WorkerHttpError, workerClient } from "$lib/server/worker-client";
 import type { RequestHandler } from "./$types";
 
 const recompileSchema = z.object({
@@ -22,9 +22,10 @@ export const POST: RequestHandler = async ({ request }) => {
       const result = await workerClient.runBootstrap();
       return json({ ...result, mode: "full" });
     } catch (err) {
+      const status = err instanceof WorkerHttpError ? err.status : 502;
       return json(
         { error: err instanceof Error ? err.message : "Failed to start full bootstrap scrape." },
-        { status: 409 },
+        { status },
       );
     }
   }

@@ -19,6 +19,7 @@ type Listener = (msg: SseEventMessage) => void;
 const listeners = new Set<Listener>();
 let subscribed = false;
 let subscribingPromise: Promise<void> | null = null;
+let disconnectHookInstalled = false;
 
 const WATCHED_COLLECTIONS = [
   COLLECTIONS.sessions,
@@ -43,6 +44,15 @@ async function ensureRealtimeSubscribed(): Promise<void> {
   subscribingPromise = (async () => {
     try {
       const pb = await getPocketBaseClient();
+      if (!disconnectHookInstalled) {
+        disconnectHookInstalled = true;
+        const origOnDisconnect = pb.realtime.onDisconnect;
+        pb.realtime.onDisconnect = (activeSubscriptions) => {
+          subscribed = false;
+          subscribingPromise = null;
+          origOnDisconnect?.(activeSubscriptions);
+        };
+      }
       for (const collection of WATCHED_COLLECTIONS) {
         await pb.collection(collection).subscribe("*", (e) => {
           broadcast({

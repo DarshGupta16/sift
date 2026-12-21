@@ -15,11 +15,42 @@ onMount(() => {
 });
 
 let lastRevision = 0;
+let invalidateTimer: ReturnType<typeof setTimeout> | null = null;
+
+function shouldInvalidateForEvent(collection: string, pathname: string): boolean {
+  if (pathname.startsWith("/onboarding")) {
+    return collection === "sessions";
+  }
+  if (pathname.startsWith("/settings")) {
+    return collection === "sessions" || collection === "taste_profile";
+  }
+  if (pathname.startsWith("/analytics")) {
+    return collection === "sessions" || collection === "usage_logs";
+  }
+  if (pathname.startsWith("/watchlist")) {
+    return collection === "sessions" || collection === "watchlist_rules" || collection === "posts";
+  }
+  if (pathname.startsWith("/feed")) {
+    return collection === "sessions" || collection === "posts";
+  }
+  if (pathname.startsWith("/browser")) {
+    return collection === "sessions";
+  }
+  return collection === "sessions" || collection === "briefs" || collection === "posts";
+}
+
 $effect(() => {
   const rev = liveStore.revision;
+  const event = liveStore.lastEvent;
   if (rev > lastRevision) {
     lastRevision = rev;
-    void invalidateAll();
+    if (event && shouldInvalidateForEvent(event.collection, page.url.pathname)) {
+      if (invalidateTimer) clearTimeout(invalidateTimer);
+      invalidateTimer = setTimeout(() => {
+        invalidateTimer = null;
+        void invalidateAll();
+      }, 250);
+    }
   }
 });
 

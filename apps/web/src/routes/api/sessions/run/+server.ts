@@ -1,7 +1,7 @@
 import { FEED_MODES } from "@sift/core";
 import { json } from "@sveltejs/kit";
 import { z } from "zod";
-import { workerClient } from "$lib/server/worker-client";
+import { WorkerHttpError, workerClient } from "$lib/server/worker-client";
 import type { RequestHandler } from "./$types";
 
 const runSchema = z.object({
@@ -19,9 +19,10 @@ export const POST: RequestHandler = async ({ request }) => {
     const result = await workerClient.runSession(parsed.data);
     return json(result);
   } catch (err) {
+    const status = err instanceof WorkerHttpError ? err.status : 502;
     return json(
       { ok: false, error: err instanceof Error ? err.message : "Failed to start session" },
-      { status: 409 },
+      { status },
     );
   }
 };

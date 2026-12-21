@@ -55,6 +55,17 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 
 export const DELETE: RequestHandler = async ({ params }) => {
   const repo = await getRepo();
-  await repo.deleteWatchlistRule(params.id);
-  return json({ ok: true });
+  const existing = await repo.getWatchlistRule(params.id);
+  if (!existing) {
+    return json({ error: "Rule not found" }, { status: 404 });
+  }
+  try {
+    await repo.deleteWatchlistRule(params.id);
+    return json({ ok: true });
+  } catch (err) {
+    return json(
+      { error: err instanceof Error ? err.message : "Failed to delete rule." },
+      { status: 500 },
+    );
+  }
 };

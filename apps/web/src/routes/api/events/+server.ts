@@ -3,6 +3,7 @@ import type { RequestHandler } from "./$types";
 
 export const GET: RequestHandler = async () => {
   const encoder = new TextEncoder();
+  let cancelled = false;
   let cleanup: (() => void) | null = null;
   let heartbeat: ReturnType<typeof setInterval> | null = null;
 
@@ -10,7 +11,8 @@ export const GET: RequestHandler = async () => {
     async start(controller) {
       controller.enqueue(encoder.encode(": connected\n\n"));
 
-      cleanup = await addSseListener((msg) => {
+      const unsub = await addSseListener((msg) => {
+        if (cancelled) return;
         try {
           controller.enqueue(encoder.encode(`event: pb\ndata: ${JSON.stringify(msg)}\n\n`));
         } catch {
@@ -18,7 +20,17 @@ export const GET: RequestHandler = async () => {
         }
       });
 
+      if (cancelled) {
+        unsub();
+        return;
+      }
+      cleanup = unsub;
+
       heartbeat = setInterval(() => {
+        if (cancelled) {
+          if (heartbeat) clearInterval(heartbeat);
+          return;
+        }
         try {
           controller.enqueue(encoder.encode(": ping\n\n"));
         } catch {
@@ -27,6 +39,7 @@ export const GET: RequestHandler = async () => {
       }, 25000);
     },
     cancel() {
+      cancelled = true;
       if (heartbeat) clearInterval(heartbeat);
       cleanup?.();
     },

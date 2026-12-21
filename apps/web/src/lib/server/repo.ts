@@ -26,32 +26,28 @@ async function connectPocketBase(): Promise<{ pb: PocketBase; repo: SiftReposito
   return { pb, repo };
 }
 
+async function ensureInitialized(): Promise<{ pb: PocketBase; repo: SiftRepository }> {
+  if (pbInstance && repoInstance && pbInstance.authStore.isValid) {
+    return { pb: pbInstance, repo: repoInstance };
+  }
+  if (!initPromise) {
+    initPromise = connectPocketBase().finally(() => {
+      initPromise = null;
+    });
+  }
+  return initPromise;
+}
+
 /**
  * Returns the singleton authenticated PocketBase client and typed SiftRepository.
  */
 export async function getPocketBaseClient(): Promise<PocketBase> {
-  if (pbInstance?.authStore.isValid) {
-    return pbInstance;
-  }
-  if (!initPromise) {
-    initPromise = connectPocketBase().finally(() => {
-      initPromise = null;
-    });
-  }
-  const { pb } = await initPromise;
+  const { pb } = await ensureInitialized();
   return pb;
 }
 
 export async function getRepo(): Promise<SiftRepository> {
-  if (repoInstance && pbInstance?.authStore.isValid) {
-    return repoInstance;
-  }
-  if (!initPromise) {
-    initPromise = connectPocketBase().finally(() => {
-      initPromise = null;
-    });
-  }
-  const { repo } = await initPromise;
+  const { repo } = await ensureInitialized();
   return repo;
 }
 

@@ -1,7 +1,7 @@
 <script lang="ts">
 import { invalidateAll } from "$app/navigation";
 import PostCard from "$lib/components/PostCard.svelte";
-import { formatShortDate } from "$lib/format";
+import { formatShortDate, safeHref } from "$lib/format";
 
 let { data } = $props();
 
@@ -79,7 +79,7 @@ async function regenerateBrief() {
       <div class="lg:col-span-8 space-y-10">
         {#if data.focusPosts.length > 0}
           <section>
-            <div class="divide-y-0">
+            <div>
               {#each data.focusPosts as entry (entry.post_id)}
                 <PostCard
                   post={entry.post}
@@ -127,9 +127,9 @@ async function regenerateBrief() {
                       Deadline: {item.deadline}
                     </p>
                   {/if}
-                  {#if item.signup_url}
+                  {#if safeHref(item.signup_url)}
                     <a
-                      href={item.signup_url}
+                      href={safeHref(item.signup_url)}
                       target="_blank"
                       rel="noopener noreferrer"
                       class="font-mono text-xs underline underline-offset-2 inline-block"

@@ -18,3 +18,16 @@ export function getMaskedCredentials(settings: SettingsRecord): MaskedCredential
 export function hasEncryptionKey(): boolean {
   return Boolean(process.env.SIFT_ENCRYPTION_KEY?.trim());
 }
+
+export function sanitizeSettingsResponse(settings: SettingsRecord) {
+  const {
+    typesafe_api_key_enc: _t,
+    llm_api_key_enc: _l,
+    llm_audit_api_key_enc: _a,
+    ...safe
+  } = settings;
+  return {
+    ...safe,
+    credentials: getMaskedCredentials(settings),
+  };
+}

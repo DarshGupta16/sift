@@ -1,5 +1,5 @@
 import { redirect } from "@sveltejs/kit";
-import { getMaskedCredentials, hasEncryptionKey } from "$lib/server/credentials";
+import { hasEncryptionKey, sanitizeSettingsResponse } from "$lib/server/credentials";
 import { getRepo } from "$lib/server/repo";
 import type { LayoutServerLoad } from "./$types";
 
@@ -17,16 +17,11 @@ export const load: LayoutServerLoad = async ({ url }) => {
     }
 
     const latestSession = recentSessions[0] ?? null;
-    const {
-      typesafe_api_key_enc: _t,
-      llm_api_key_enc: _l,
-      llm_audit_api_key_enc: _a,
-      ...safeSettings
-    } = settings;
+    const { credentials, ...safeSettings } = sanitizeSettingsResponse(settings);
 
     return {
       settings: safeSettings,
-      credentials: getMaskedCredentials(settings),
+      credentials,
       hasEncryptionKey: hasEncryptionKey(),
       runningSession,
       latestSession,

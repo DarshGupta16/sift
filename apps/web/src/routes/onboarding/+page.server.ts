@@ -1,4 +1,4 @@
-import { getMaskedCredentials, hasEncryptionKey } from "$lib/server/credentials";
+import { hasEncryptionKey, sanitizeSettingsResponse } from "$lib/server/credentials";
 import { checkPocketBaseHealth, getRepo } from "$lib/server/repo";
 import { workerClient } from "$lib/server/worker-client";
 import type { PageServerLoad } from "./$types";
@@ -16,18 +16,13 @@ export const load: PageServerLoad = async () => {
     repo.listWatchlistRules(false),
   ]);
 
-  const {
-    typesafe_api_key_enc: _t,
-    llm_api_key_enc: _l,
-    llm_audit_api_key_enc: _a,
-    ...safeSettings
-  } = settings;
+  const { credentials, ...safeSettings } = sanitizeSettingsResponse(settings);
 
   return {
     pbHealth,
     workerStatus,
     settings: safeSettings,
-    credentials: getMaskedCredentials(settings),
+    credentials,
     hasEncryptionKey: hasEncryptionKey(),
     activeProfile,
     rules,

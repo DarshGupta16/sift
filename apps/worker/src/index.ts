@@ -3,6 +3,7 @@ import PocketBase from "pocketbase";
 import { BrowserManager } from "./browser";
 import { loadWorkerConfig } from "./config";
 import { startControlServer } from "./control-server";
+import { SessionCoordinator } from "./coordinator";
 import { runHarvestSession } from "./harvester";
 import { runArticleFetcherJob } from "./jobs/article-fetcher";
 import { runAuditJob } from "./jobs/audit-job";
@@ -40,16 +41,43 @@ async function main() {
   }
 
   const browser = new BrowserManager(config.chromeProfileDir, repo);
+  const coordinator = new SessionCoordinator();
   const control = startControlServer({
     port: config.internalPort,
     repo,
     browser,
+    coordinator,
+    controlToken: config.workerControlToken,
   });
 
   const stopScheduler = startSchedulerLoop(repo, {
+    isBusy: () => coordinator.isBusy(),
     onRunWindow: async (win) => {
-      console.log(`[scheduler] starting scheduled window "${win.label}" (${win.id})`);
-      await runHarvestSession(repo, browser, { windowLabel: win.id });
+      const slot = coordinator.tryAcquire("scheduled");
+      if (!slot) {
+        return false;
+      }
+      let sessionCreated = false;
+      try {
+        console.log(`[scheduler] starting scheduled window "${win.label}" (${win.id})`);
+        await runHarvestSession(repo, browser, {
+          windowLabel: win.id,
+          signal: slot.controller.signal,
+          onSessionCreated: (id) => {
+            sessionCreated = true;
+            coordinator.setSessionId(slot.controller, id);
+          },
+        });
+        return true;
+      } catch (err) {
+        if (!sessionCreated) {
+          throw err;
+        }
+        console.error(`[scheduler] scheduled window "${win.id}" error:`, err);
+        return true;
+      } finally {
+        coordinator.release(slot.controller);
+      }
     },
     onNightlyMaintenance: async () => {
       await runAuditJob(repo).catch((err) => console.error("[audit-job] error:", err));
@@ -57,12 +85,26 @@ async function main() {
     },
   });
 
+  let scorerRetryRunning = false;
   const retryTimer = setInterval(() => {
-    void runScorerRetryJob(repo).catch((err) => console.error("[scorer-retry] error:", err));
+    if (scorerRetryRunning) return;
+    scorerRetryRunning = true;
+    void runScorerRetryJob(repo)
+      .catch((err) => console.error("[scorer-retry] error:", err))
+      .finally(() => {
+        scorerRetryRunning = false;
+      });
   }, 60_000);
 
+  let articleFetcherRunning = false;
   const articleTimer = setInterval(() => {
-    void runArticleFetcherJob(repo).catch((err) => console.error("[article-fetcher] error:", err));
+    if (articleFetcherRunning) return;
+    articleFetcherRunning = true;
+    void runArticleFetcherJob(repo)
+      .catch((err) => console.error("[article-fetcher] error:", err))
+      .finally(() => {
+        articleFetcherRunning = false;
+      });
   }, 45_000);
 
   const shutdown = async () => {

@@ -1,27 +1,22 @@
 import {
-  DEFAULT_PARSER_MAPPINGS,
   llmProfileOutputSchema,
   type ParsedTweet,
   PROMPTS,
-  parseGraphqlPayload,
   type SessionRecord,
   type SiftRepository,
-  type TargetEndpoint,
 } from "@sift/core";
-import type { Page, Response } from "playwright";
+import type { Page } from "playwright";
 import { type BrowserManager, setViewOnly } from "./browser";
 import { resolveRuntimeClients } from "./credentials";
 import { extractTweetsFromDom } from "./dom-fallback";
+import {
+  createGraphqlResponseHandler,
+  endpointFromBootstrapUrl,
+  type GraphqlHandlerHandle,
+} from "./harvest/graphql-handler";
 import { humanScrollDown, sleepMs } from "./kinematics";
 
 const MAX_BOOTSTRAP_SAMPLES = 150;
-
-function endpointFromBootstrapUrl(url: string): TargetEndpoint | null {
-  if (url.includes("/Bookmarks")) return "Bookmarks";
-  if (url.includes("/Likes")) return "Likes";
-  if (url.includes("/UserTweets")) return "UserTweets";
-  return null;
-}
 
 async function detectOwnHandle(page: Page): Promise<string | null> {
   try {
@@ -36,6 +31,15 @@ async function detectOwnHandle(page: Page): Promise<string | null> {
   }
 }
 
+function collectUnique(tweets: ParsedTweet[], seenIds: Set<string>, out: ParsedTweet[]): void {
+  for (const tweet of tweets) {
+    if (!seenIds.has(tweet.external_id) && out.length < MAX_BOOTSTRAP_SAMPLES) {
+      seenIds.add(tweet.external_id);
+      out.push(tweet);
+    }
+  }
+}
+
 /**
  * Runs a read-only bootstrap scrape across `/i/bookmarks`, `/<handle>/likes`,
  * and `/<handle>` (`UserTweets`, up to ~150 items) under the single-browser lock,
@@ -45,6 +49,7 @@ export async function runBootstrapSession(
   repo: SiftRepository,
   browser: BrowserManager,
   signal?: AbortSignal,
+  onSessionCreated?: (sessionId: string) => void,
 ): Promise<{
   session: SessionRecord;
   draft: { human_summary: string; telegraphic_instructions: string; sample_count: number } | null;
@@ -68,37 +73,28 @@ export async function runBootstrapSession(
     error_message: "",
     drift_alert: false,
   });
+  onSessionCreated?.(session.id);
 
   await setViewOnly(true);
 
   const collected: ParsedTweet[] = [];
   const seenIds = new Set<string>();
   let pageRef: Page | null = null;
-
-  const onResponse = async (res: Response) => {
-    const endpoint = endpointFromBootstrapUrl(res.url());
-    if (!endpoint) return;
-    try {
-      const payload: unknown = await res.json();
-      const mapping =
-        (await repo.getActiveParserMapping(endpoint))?.mapping_json ??
-        DEFAULT_PARSER_MAPPINGS[endpoint];
-      const parsed = parseGraphqlPayload(payload, mapping);
-      for (const tweet of parsed.tweets) {
-        if (!seenIds.has(tweet.external_id) && collected.length < MAX_BOOTSTRAP_SAMPLES) {
-          seenIds.add(tweet.external_id);
-          collected.push(tweet);
-        }
-      }
-    } catch {
-      // Ignore non-JSON or transient responses
-    }
-  };
+  let graphqlHandler: GraphqlHandlerHandle | null = null;
 
   try {
     const page = await browser.ensurePage();
     pageRef = page;
-    page.on("response", onResponse);
+
+    graphqlHandler = createGraphqlResponseHandler({
+      repo,
+      llm,
+      sessionId: session.id,
+      detectEndpoint: endpointFromBootstrapUrl,
+      onTweets: (tweets) => collectUnique(tweets, seenIds, collected),
+      logPrefix: "[bootstrap]",
+    });
+    page.on("response", graphqlHandler.onResponse);
 
     await page.goto("https://x.com/home", { waitUntil: "domcontentloaded", timeout: 30000 });
     const wall = await browser.detectAuthWall(page);
@@ -116,6 +112,8 @@ export async function runBootstrapSession(
     const urls = ["https://x.com/i/bookmarks"];
     if (handle) {
       urls.push(`https://x.com/${handle}/likes`, `https://x.com/${handle}`);
+    } else {
+      console.warn("[bootstrap] could not detect account handle; scraping bookmarks only.");
     }
 
     for (const targetUrl of urls) {
@@ -126,12 +124,7 @@ export async function runBootstrapSession(
       for (let scroll = 0; scroll < 6; scroll++) {
         if (signal?.aborted || collected.length >= MAX_BOOTSTRAP_SAMPLES) break;
         const domTweets = await extractTweetsFromDom(page);
-        for (const t of domTweets) {
-          if (!seenIds.has(t.external_id) && collected.length < MAX_BOOTSTRAP_SAMPLES) {
-            seenIds.add(t.external_id);
-            collected.push(t);
-          }
-        }
+        collectUnique(domTweets, seenIds, collected);
         await humanScrollDown(page, settings.kinematics_config, signal);
       }
     }
@@ -144,7 +137,7 @@ export async function runBootstrapSession(
       sample_count: number;
     } | null = null;
 
-    if (llm && collected.length > 0) {
+    if (llm && collected.length > 0 && !signal?.aborted) {
       const sampleTexts = collected.map((t) => `@${t.author_handle}: ${t.text.slice(0, 320)}`);
       const compiled = await llm.callStructured({
         slot: "strong",
@@ -178,15 +171,16 @@ export async function runBootstrapSession(
     return { session, draft };
   } catch (err) {
     session = await repo.updateSession(session.id, {
-      status: "failed",
+      status: signal?.aborted ? "aborted" : "failed",
       ended_at: new Date().toISOString(),
       posts_harvested: collected.length,
       error_message: err instanceof Error ? err.message : String(err),
     });
     return { session, draft: null };
   } finally {
-    if (pageRef) {
-      pageRef.off("response", onResponse);
+    graphqlHandler?.close();
+    if (pageRef && graphqlHandler) {
+      pageRef.off("response", graphqlHandler.onResponse);
     }
     await setViewOnly(false);
   }

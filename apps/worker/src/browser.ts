@@ -17,17 +17,35 @@ function removeStaleLocks(profileDir: string): void {
   }
 }
 
+let currentViewOnly = false;
+
+export function isViewOnly(): boolean {
+  return currentViewOnly;
+}
+
 /**
  * Toggles server-side x11vnc view-only mode (non-fatal if x11vnc is absent in dev).
  */
 export async function setViewOnly(enabled: boolean): Promise<void> {
   const mode = enabled ? "viewonly" : "noviewonly";
+  currentViewOnly = enabled;
   try {
     const proc = Bun.spawn(["x11vnc", "-R", mode], {
       stdout: "ignore",
       stderr: "ignore",
     });
-    await proc.exited;
+    const timeout = new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+          // Process may have already exited.
+        }
+        resolve();
+      }, 5_000);
+      void proc.exited.finally(() => clearTimeout(timer));
+    });
+    await Promise.race([proc.exited.then(() => undefined), timeout]);
   } catch {
     // Non-fatal on environments without x11vnc
   }

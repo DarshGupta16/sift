@@ -1,4 +1,9 @@
-import type { ScheduleWindow, SettingsRecord, SiftRepository } from "@sift/core";
+import {
+  getLocalDateString,
+  type ScheduleWindow,
+  type SettingsRecord,
+  type SiftRepository,
+} from "@sift/core";
 
 function parseTimeToMinutes(hhmm: string): number {
   const [hStr, mStr] = hhmm.split(":");
@@ -39,7 +44,7 @@ export function getLocalClock(
     });
     const parts = formatter.formatToParts(now);
     const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
-    const localDate = `${get("year")}-${get("month")}-${get("day")}`;
+    const localDate = getLocalDateString(now, timezone);
     const hour = Number.parseInt(get("hour"), 10) % 24;
     const minute = Number.parseInt(get("minute"), 10);
     return { localDate, minuteOfDay: hour * 60 + minute };
@@ -118,8 +123,9 @@ export function findDueWindow(params: {
 }
 
 export interface SchedulerCallbacks {
-  onRunWindow: (window: ScheduleWindow) => Promise<void>;
+  onRunWindow: (window: ScheduleWindow) => Promise<boolean | undefined>;
   onNightlyMaintenance: () => Promise<void>;
+  isBusy?: () => boolean;
 }
 
 /**
@@ -148,6 +154,8 @@ export function startSchedulerLoop(
         await callbacks.onNightlyMaintenance();
       }
 
+      if (callbacks.isBusy?.()) return;
+
       const activeSession = await repo.getRunningSession();
       if (activeSession) return;
 
@@ -158,13 +166,16 @@ export function startSchedulerLoop(
       });
       if (!due) return;
 
+      const started = await callbacks.onRunWindow(due.window);
+      if (started === false) return;
+
+      const latestSettings = await repo.getSettings();
       await repo.updateSettings({
         window_run_history: {
-          ...settings.window_run_history,
+          ...latestSettings.window_run_history,
           [due.window.id]: due.localDate,
         },
       });
-      await callbacks.onRunWindow(due.window);
     } catch (err) {
       console.error("[scheduler] tick error:", err);
     } finally {

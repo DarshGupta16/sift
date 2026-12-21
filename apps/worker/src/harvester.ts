@@ -1,26 +1,24 @@
 import {
-  DEFAULT_PARSER_MAPPINGS,
   type FeedMode,
-  llmDriftRepairOutputSchema,
   type ParsedTweet,
-  type ParserMappingJson,
-  PROMPTS,
-  parseGraphqlPayload,
   type SessionRecord,
   type SiftRepository,
-  type TargetEndpoint,
   THREAD_PROB_TRIGGER,
   THREAD_RELEVANCE_FLOOR,
   UPCOMING_THRESHOLD,
 } from "@sift/core";
-import type { Page, Response } from "playwright";
+import type { Page } from "playwright";
 import { type BrowserManager, setViewOnly } from "./browser";
 import { resolveRuntimeClients } from "./credentials";
 import { extractTweetsFromDom } from "./dom-fallback";
-import { attemptDriftRepair } from "./drift-repair";
+import {
+  createGraphqlResponseHandler,
+  endpointFromHarvestUrl,
+  type GraphqlHandlerHandle,
+} from "./harvest/graphql-handler";
+import { collectSelfThread, expandShowMoreIfVisible } from "./harvest/thread-expander";
 import { runBriefJob } from "./jobs/brief-job";
 import {
-  clickPauseMs,
   computeDwellMs,
   countWords,
   humanScrollDown,
@@ -35,21 +33,7 @@ export interface HarvestOptions {
   feedModeOverride?: FeedMode;
   postCapOverride?: number;
   signal?: AbortSignal;
-}
-
-function endpointFromUrl(url: string): TargetEndpoint | null {
-  if (url.includes("/HomeTimeline") || url.includes("/HomeLatestTimeline")) return "HomeTimeline";
-  if (url.includes("/TweetDetail")) return "TweetDetail";
-  return null;
-}
-
-async function getMapping(
-  repo: SiftRepository,
-  endpoint: TargetEndpoint,
-): Promise<ParserMappingJson> {
-  const active = await repo.getActiveParserMapping(endpoint);
-  if (active) return active.mapping_json;
-  return DEFAULT_PARSER_MAPPINGS[endpoint];
+  onSessionCreated?: (sessionId: string) => void;
 }
 
 function hasTriggeredWatchlist(
@@ -67,63 +51,17 @@ function hasTriggeredWatchlist(
   return false;
 }
 
-async function expandShowMoreIfVisible(page: Page, tweetId: string): Promise<string | null> {
-  try {
-    const article = page
-      .locator(`article[data-testid="tweet"]:has(a[href*="/status/${tweetId}"])`)
-      .first();
-    const showMore = article.locator('[data-testid="tweet-text-show-more-link"]').first();
-    if (await showMore.isVisible({ timeout: 500 }).catch(() => false)) {
-      await showMore.click({ timeout: 2000 }).catch(() => undefined);
-      await sleepMs(450);
-      const expanded = await article
-        .locator('[data-testid="tweetText"]')
-        .first()
-        .textContent()
-        .catch(() => null);
-      return expanded?.trim() || null;
+function enqueueUniqueTweets(
+  tweets: ParsedTweet[],
+  queuedIds: Set<string>,
+  queue: ParsedTweet[],
+): void {
+  for (const tweet of tweets) {
+    if (!queuedIds.has(tweet.external_id)) {
+      queuedIds.add(tweet.external_id);
+      queue.push(tweet);
     }
-  } catch {
-    // Non-fatal
   }
-  return null;
-}
-
-/**
- * Walks consecutive self-reply tweets on the root status page matching `authorHandle`.
- * Returns concatenated text and post count.
- */
-async function collectSelfThread(
-  page: Page,
-  tweet: ParsedTweet,
-  config: Parameters<typeof clickPauseMs>[0],
-  signal?: AbortSignal,
-): Promise<{ text: string; count: number }> {
-  await page.goto(tweet.url, { waitUntil: "domcontentloaded", timeout: 25000 });
-  await sleepMs(clickPauseMs(config), signal);
-
-  const items = await page.evaluate((authorHandle: string) => {
-    const articles = Array.from(document.querySelectorAll('article[data-testid="tweet"]'));
-    const chain: string[] = [];
-    for (const article of articles) {
-      const link = article.querySelector('a[href*="/status/"]');
-      const href = link?.getAttribute("href") ?? "";
-      const match = href.match(/^\/([^/]+)\/status\//);
-      const handle = match?.[1] ?? "";
-      if (handle.toLowerCase() !== authorHandle.toLowerCase()) {
-        if (chain.length > 0) break;
-        continue;
-      }
-      const txt = article.querySelector('[data-testid="tweetText"]')?.textContent?.trim() ?? "";
-      if (txt) chain.push(txt);
-    }
-    return chain;
-  }, tweet.author_handle);
-
-  if (items.length <= 1) {
-    return { text: tweet.text, count: 1 };
-  }
-  return { text: items.join("\n\n"), count: items.length };
 }
 
 /**
@@ -160,6 +98,7 @@ export async function runHarvestSession(
     error_message: "",
     drift_alert: false,
   });
+  options.onSessionCreated?.(session.id);
 
   await setViewOnly(true);
 
@@ -169,65 +108,40 @@ export async function runHarvestSession(
   let postsHarvested = 0;
   let postsScored = 0;
   let pageRef: Page | null = null;
+  let graphqlHandler: GraphqlHandlerHandle | null = null;
 
-  const onResponse = async (res: Response) => {
-    const endpoint = endpointFromUrl(res.url());
-    if (!endpoint || endpoint !== "HomeTimeline") return;
-    try {
-      const payload: unknown = await res.json();
-      const mapping = await getMapping(repo, endpoint);
-      const parsed = parseGraphqlPayload(payload, mapping);
-
-      if (parsed.entryCount > 0 && parsed.tweets.length === 0 && llm) {
-        const repair = await attemptDriftRepair({
-          endpoint,
-          payload,
-          currentMapping: mapping,
-          sessionId: session.id,
-          repo,
-          llmRepairFn: async ({ endpoint: ep, previousMapping, redactedSample, sessionId }) => {
-            const out = await llm.callStructured({
-              slot: "strong",
-              operation: "llm_drift_repair",
-              system: PROMPTS.driftRepair.system,
-              user: PROMPTS.driftRepair.buildUser(ep, previousMapping, redactedSample),
-              schema: llmDriftRepairOutputSchema,
-              sessionId,
-            });
-            return out.mapping_json;
-          },
-        });
-        if (repair.repaired && repair.promotedMapping) {
-          const retry = parseGraphqlPayload(payload, repair.promotedMapping);
-          for (const t of retry.tweets) {
-            if (!queuedIds.has(t.external_id)) {
-              queuedIds.add(t.external_id);
-              tweetQueue.push(t);
-            }
-          }
-        } else if (repair.useDomFallback) {
-          useDomFallback = true;
-        }
-        return;
-      }
-
-      for (const t of parsed.tweets) {
-        if (!queuedIds.has(t.external_id)) {
-          queuedIds.add(t.external_id);
-          tweetQueue.push(t);
-        }
-      }
-    } catch {
-      // Ignore malformed/non-JSON responses
-    }
+  const markAborted = async () => {
+    session = await repo.updateSession(session.id, {
+      status: "aborted",
+      ended_at: new Date().toISOString(),
+      posts_harvested: postsHarvested,
+      posts_scored: postsScored,
+    });
+    return session;
   };
 
   try {
     const page = await browser.ensurePage();
     pageRef = page;
-    page.on("response", onResponse);
+
+    graphqlHandler = createGraphqlResponseHandler({
+      repo,
+      llm,
+      sessionId: session.id,
+      detectEndpoint: endpointFromHarvestUrl,
+      onTweets: (tweets) => enqueueUniqueTweets(tweets, queuedIds, tweetQueue),
+      onDomFallback: () => {
+        useDomFallback = true;
+      },
+      logPrefix: "[harvester]",
+    });
+    page.on("response", graphqlHandler.onResponse);
 
     await page.goto("https://x.com/home", { waitUntil: "domcontentloaded", timeout: 30000 });
+    if (options.signal?.aborted) {
+      return await markAborted();
+    }
+
     const wall = await browser.detectAuthWall(page);
     if (wall) {
       await repo.updateSettings({ x_auth_status: "auth_required" });
@@ -243,13 +157,17 @@ export async function runHarvestSession(
       feedMode === "both" ? ["for_you", "following"] : ["for_you"];
 
     for (const pass of passes) {
+      if (postsHarvested >= postCap || Date.now() >= deadlineMs || options.signal?.aborted) {
+        break;
+      }
+
       if (pass === "following") {
         const followingTab = page.locator('[role="tab"]:has-text("Following")').first();
         const followingVisible = await followingTab
           .waitFor({ state: "visible", timeout: 2000 })
           .then(() => true)
           .catch(() => false);
-        if (followingVisible) {
+        if (followingVisible && !options.signal?.aborted) {
           await followingTab.click().catch(() => undefined);
           await sleepMs(1200, options.signal);
         }
@@ -258,13 +176,7 @@ export async function runHarvestSession(
       let idleScrolls = 0;
       while (postsHarvested < postCap && Date.now() < deadlineMs) {
         if (options.signal?.aborted) {
-          session = await repo.updateSession(session.id, {
-            status: "aborted",
-            ended_at: new Date().toISOString(),
-            posts_harvested: postsHarvested,
-            posts_scored: postsScored,
-          });
-          return session;
+          return await markAborted();
         }
 
         const currentWall = await browser.detectAuthWall(page);
@@ -282,12 +194,7 @@ export async function runHarvestSession(
 
         if (useDomFallback && tweetQueue.length === 0) {
           const domTweets = await extractTweetsFromDom(page);
-          for (const t of domTweets) {
-            if (!queuedIds.has(t.external_id)) {
-              queuedIds.add(t.external_id);
-              tweetQueue.push(t);
-            }
-          }
+          enqueueUniqueTweets(domTweets, queuedIds, tweetQueue);
         }
 
         const tweet = tweetQueue.shift();
@@ -303,7 +210,7 @@ export async function runHarvestSession(
           continue;
         }
 
-        const expandedText = await expandShowMoreIfVisible(page, tweet.external_id);
+        const expandedText = await expandShowMoreIfVisible(page, tweet.external_id, options.signal);
         const finalText =
           expandedText && expandedText.length > tweet.text.length ? expandedText : tweet.text;
 
@@ -348,7 +255,7 @@ export async function runHarvestSession(
         let isActionableUpcoming = 0;
         let watchlistTriggered = false;
 
-        if (jev && profile) {
+        if (jev && profile && !options.signal?.aborted) {
           try {
             const score = await jev.scorePost({
               post,
@@ -390,14 +297,14 @@ export async function runHarvestSession(
           (isThreadProb >= THREAD_PROB_TRIGGER || tweet.has_self_thread_cue) &&
           relevance >= THREAD_RELEVANCE_FLOOR;
 
-        if (shouldExpandThread && !tweet.is_promoted) {
+        if (shouldExpandThread && !tweet.is_promoted && !options.signal?.aborted) {
           const thread = await collectSelfThread(
             page,
             tweet,
             settings.kinematics_config,
             options.signal,
           );
-          if (thread.count > 1) {
+          if (thread.count > 1 && !options.signal?.aborted) {
             post = await repo.updatePost(post.id, {
               text: thread.text,
               is_thread: true,
@@ -430,12 +337,19 @@ export async function runHarvestSession(
                   is_actionable_upcoming: rescore.is_actionable_upcoming,
                   watchlist_matches: rescore.watchlist_matches,
                 });
-              } catch {
-                // Keep preliminary scores on rescore failure
+              } catch (err) {
+                console.warn(
+                  `[harvester] Jev thread rescore failed for ${tweet.external_id}: ${err instanceof Error ? err.message : String(err)}`,
+                );
               }
             }
           }
-          await page.goto("https://x.com/home", { waitUntil: "domcontentloaded", timeout: 25000 });
+          if (!options.signal?.aborted) {
+            await page.goto("https://x.com/home", {
+              waitUntil: "domcontentloaded",
+              timeout: 25000,
+            });
+          }
         }
 
         const shouldFetchArticle =
@@ -443,6 +357,10 @@ export async function runHarvestSession(
           (relevance >= settings.default_relevance_threshold || watchlistTriggered);
         if (shouldFetchArticle) {
           await repo.updatePost(post.id, { article_status: "pending" });
+        }
+
+        if (options.signal?.aborted) {
+          return await markAborted();
         }
 
         if (tweet.is_promoted && watchlistTriggered) {
@@ -456,6 +374,10 @@ export async function runHarvestSession(
 
         await humanScrollDown(page, settings.kinematics_config, options.signal);
       }
+    }
+
+    if (options.signal?.aborted) {
+      return await markAborted();
     }
 
     session = await repo.updateSession(session.id, {
@@ -473,6 +395,9 @@ export async function runHarvestSession(
 
     return session;
   } catch (err) {
+    if (options.signal?.aborted) {
+      return await markAborted();
+    }
     const message = err instanceof Error ? err.message : String(err);
     session = await repo.updateSession(session.id, {
       status: "failed",
@@ -483,8 +408,9 @@ export async function runHarvestSession(
     });
     return session;
   } finally {
-    if (pageRef) {
-      pageRef.off("response", onResponse);
+    graphqlHandler?.close();
+    if (pageRef && graphqlHandler) {
+      pageRef.off("response", graphqlHandler.onResponse);
     }
     await setViewOnly(false);
   }

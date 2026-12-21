@@ -1,9 +1,12 @@
-import type { SiftRepository } from "@sift/core";
+import { isXDomain, type SiftRepository } from "@sift/core";
 import { fetchAndExtractArticle } from "@sift/core/readability";
+
+const MAX_EXTERNAL_URLS_PER_POST = 3;
 
 /**
  * Fetches `article_status === "pending"` external URLs via background HTTP +
- * `@mozilla/readability`. Never navigates Playwright off `x.com` (Invariant #4).
+ * `@mozilla/readability`. Tries up to 3 non-X URLs per post before marking
+ * failed. Never navigates Playwright off `x.com` (Invariant #4).
  */
 export async function runArticleFetcherJob(
   repo: SiftRepository,
@@ -18,17 +21,28 @@ export async function runArticleFetcherJob(
   let failed = 0;
 
   for (const post of pending) {
-    const firstUrl = post.external_urls[0];
-    if (!firstUrl) {
+    const candidates = post.external_urls
+      .filter((url) => url && !isXDomain(url))
+      .slice(0, MAX_EXTERNAL_URLS_PER_POST);
+
+    if (candidates.length === 0) {
       await repo.updatePost(post.id, { article_status: "none" });
       continue;
     }
 
-    const result = await fetchAndExtractArticle(firstUrl);
-    if (result?.text) {
+    let extractedText: string | null = null;
+    for (const candidateUrl of candidates) {
+      const result = await fetchAndExtractArticle(candidateUrl);
+      if (result?.text) {
+        extractedText = result.text;
+        break;
+      }
+    }
+
+    if (extractedText) {
       await repo.updatePost(post.id, {
         article_status: "ok",
-        article_text: result.text,
+        article_text: extractedText,
       });
       ok += 1;
     } else {

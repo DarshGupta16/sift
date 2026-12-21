@@ -1,33 +1,55 @@
 import type { SiftRepository } from "@sift/core";
 import { resolveRuntimeClients } from "../credentials";
 
+export const MAX_SCORER_RETRIES = 5;
+const TRANSIENT_OUTAGE_PATTERN = /\b(?:429|5\d{2})\b/;
+const attemptCounts = new Map<string, number>();
+
+export function resetScorerRetryAttempts(): void {
+  attemptCounts.clear();
+}
+
+export function isTransientOutageError(err: unknown): boolean {
+  if (typeof err === "object" && err !== null && "status" in err) {
+    const status = (err as { status?: unknown }).status;
+    if (typeof status === "number" && (status === 429 || (status >= 500 && status <= 599))) {
+      return true;
+    }
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  return TRANSIENT_OUTAGE_PATTERN.test(message);
+}
+
 /**
  * Scores any backlog of `score_status === "unscored"` posts via Jev.
  * Uses a bounded batch per pass so transient outages recover cleanly
- * without re-scraping `x.com`.
+ * without re-scraping `x.com`. Non-outage errors are capped at
+ * `MAX_SCORER_RETRIES` before marking the post `score_status = "failed"`.
  */
 export async function runScorerRetryJob(
   repo: SiftRepository,
   batchSize = 20,
-): Promise<{ scored: number; failed: number }> {
+  maxAttempts = MAX_SCORER_RETRIES,
+): Promise<{ scored: number; failed: number; markedFailed: number }> {
   const pending = await repo.listPosts({ score_status: "unscored", limit: batchSize });
   if (pending.length === 0) {
-    return { scored: 0, failed: 0 };
+    return { scored: 0, failed: 0, markedFailed: 0 };
   }
 
   const { jev } = await resolveRuntimeClients(repo);
   if (!jev) {
-    return { scored: 0, failed: 0 };
+    return { scored: 0, failed: 0, markedFailed: 0 };
   }
 
   const profile = await repo.getActiveTasteProfile();
   if (!profile) {
-    return { scored: 0, failed: 0 };
+    return { scored: 0, failed: 0, markedFailed: 0 };
   }
 
   const rules = await repo.listWatchlistRules(true);
   let scored = 0;
   let failed = 0;
+  let markedFailed = 0;
 
   for (const post of pending) {
     try {
@@ -51,16 +73,27 @@ export async function runScorerRetryJob(
         is_actionable_upcoming: result.is_actionable_upcoming,
         watchlist_matches: result.watchlist_matches,
       });
+      attemptCounts.delete(post.id);
       scored += 1;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       console.warn(`[scorer-retry] failed for post ${post.id}: ${message}`);
       failed += 1;
-      if (message.includes("429") || message.includes("50")) {
+
+      if (isTransientOutageError(err)) {
         break;
+      }
+
+      const attempts = (attemptCounts.get(post.id) ?? 0) + 1;
+      if (attempts >= maxAttempts) {
+        await repo.updatePost(post.id, { score_status: "failed" });
+        attemptCounts.delete(post.id);
+        markedFailed += 1;
+      } else {
+        attemptCounts.set(post.id, attempts);
       }
     }
   }
 
-  return { scored, failed };
+  return { scored, failed, markedFailed };
 }

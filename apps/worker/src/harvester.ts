@@ -444,13 +444,17 @@ export async function runHarvestSession(
             relevance,
             post.text,
           );
-          await readTweetInViewport(
+          const readOk = await readTweetInViewport(
             page,
             tweet.external_id,
             post.text,
             effectiveConfig,
             options.signal,
+            checkpoint,
           );
+          if (!readOk && options.signal?.aborted) {
+            return await markAborted();
+          }
         } else {
           await sleepMs(lowAlignDwellMs(settings.kinematics_config), options.signal);
         }

@@ -139,6 +139,9 @@ export async function bringTweetIntoView(
   return (await findTweetInViewport(page, tweet.externalId)) ?? tweet;
 }
 
+const MAX_SINGLE_PARA_SCROLL_ITERS = 30;
+const MAX_STALLED_SCROLLS = 2;
+
 /**
  * Paragraph-aware reading loop. Keeps the currently read paragraph(s) inside
  * the upper 60% of the viewport, issuing controlled jittered micro-scrolls only
@@ -150,8 +153,10 @@ export async function readTweetInViewport(
   text: string,
   config: KinematicsConfig,
   signal?: AbortSignal,
+  waitIfPaused?: () => Promise<boolean>,
 ): Promise<boolean> {
   if (signal?.aborted) return false;
+  if (waitIfPaused && !(await waitIfPaused())) return false;
 
   const initial = await findTweetInViewport(page, externalId);
   const totalWordCount = countWords(text);
@@ -164,7 +169,10 @@ export async function readTweetInViewport(
 
     let remaining = dwellMs;
     let current = initial;
+    let scrollIters = 0;
+    let stalledScrolls = 0;
     while (!signal?.aborted && (remaining > 0 || current.textBottom > current.viewportHeight - 40)) {
+      if (waitIfPaused && !(await waitIfPaused())) return false;
       const pauseMs = Math.max(
         1100,
         Math.min(remaining > 0 ? remaining : 1600, 1800 + Math.round(Math.random() * 1400)),
@@ -182,13 +190,25 @@ export async function readTweetInViewport(
         continue;
       }
 
+      if (scrollIters >= MAX_SINGLE_PARA_SCROLL_ITERS || stalledScrolls >= MAX_STALLED_SCROLLS) {
+        if (remaining <= 0) break;
+        continue;
+      }
+
+      const prevTextBottom = current.textBottom;
       const jitter = 0.9 + Math.random() * 0.2;
       const step = Math.min(280, Math.max(90, Math.round(Math.min(overflowPx, 220) * jitter)));
       const scrollOk = await smoothWheelScroll(page, step, signal);
       if (!scrollOk) return false;
+      scrollIters += 1;
 
       const updated = await findTweetInViewport(page, externalId);
       if (!updated) break;
+      if (updated.textBottom >= prevTextBottom - 2) {
+        stalledScrolls += 1;
+      } else {
+        stalledScrolls = 0;
+      }
       current = updated;
     }
     return true;
@@ -196,9 +216,15 @@ export async function readTweetInViewport(
 
   let current = initial;
   const paragraphCount = current.paragraphs.length;
+  const totalDwellMs = computeDwellMs(totalWordCount, config);
+  const sumParaWords = Math.max(
+    1,
+    initial.paragraphs.reduce((sum, p) => sum + Math.max(1, p.wordCount), 0),
+  );
 
   for (let i = 0; i < paragraphCount; i++) {
     if (signal?.aborted) return false;
+    if (waitIfPaused && !(await waitIfPaused())) return false;
 
     const para = current.paragraphs[i] ?? initial.paragraphs[i];
     if (!para) continue;
@@ -218,7 +244,10 @@ export async function readTweetInViewport(
       if (updated) current = updated;
     }
 
-    const paraDwellMs = computeDwellMs(Math.max(1, para.wordCount), config);
+    const paraDwellMs = Math.max(
+      250,
+      Math.round(totalDwellMs * (Math.max(1, para.wordCount) / sumParaWords)),
+    );
     const ok = await sleepMs(paraDwellMs, signal);
     if (!ok) return false;
   }

@@ -38,6 +38,8 @@ export interface AuditBatchState {
   postIds: string[];
   model: string;
   submittedAt: string;
+  baseUrl?: string;
+  parsedGate?: { should_update: boolean; rationale: string };
 }
 
 function authHeaders(apiKey: string): Record<string, string> {

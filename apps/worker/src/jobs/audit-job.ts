@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   estimateCostUsd,
@@ -34,18 +34,37 @@ function getBatchStatePath(): string {
 }
 
 async function loadBatchState(): Promise<AuditBatchState | null> {
+  const path = getBatchStatePath();
+  let raw: string;
   try {
-    const raw = await readFile(getBatchStatePath(), "utf8");
+    raw = await readFile(path, "utf8");
+  } catch (err) {
+    const code = (err as { code?: string }).code;
+    if (code !== "ENOENT") {
+      console.warn(
+        `[audit-job] failed to read batch state file:`,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+    return null;
+  }
+  try {
     return JSON.parse(raw) as AuditBatchState;
-  } catch {
+  } catch (err) {
+    console.warn(
+      `[audit-job] corrupt batch state JSON at ${path}, ignoring:`,
+      err instanceof Error ? err.message : String(err),
+    );
     return null;
   }
 }
 
 async function saveBatchState(state: AuditBatchState): Promise<void> {
   const path = getBatchStatePath();
+  const tmpPath = `${path}.tmp`;
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify(state, null, 2), "utf8");
+  await writeFile(tmpPath, JSON.stringify(state, null, 2), "utf8");
+  await rename(tmpPath, path);
 }
 
 async function clearBatchState(): Promise<void> {
@@ -147,81 +166,124 @@ async function runAuditJobInner(repo: SiftRepository): Promise<AuditJobResult> {
   // @arch-flow-step [AWAIT] Polls any pending OpenAI Batch job before submitting a new one.
   const pending = await loadBatchState();
   if (pending) {
-    const batch = await getBatch({
-      baseUrl: credentials.llmAuditBaseUrl,
-      apiKey: credentials.llmAuditApiKey,
-      batchId: pending.batchId,
-    });
+    let gate = pending.parsedGate;
 
-    if (
-      batch.status === "validating" ||
-      batch.status === "in_progress" ||
-      batch.status === "finalizing"
-    ) {
-      return {
-        feedbackCount: pending.postIds.length,
-        updatedProfile: false,
-        newVersion: null,
-        rationale: `OpenAI audit batch ${pending.batchId} is still ${batch.status}.`,
-      };
+    if (!gate) {
+      const normalizedCurrentBase = credentials.llmAuditBaseUrl.replace(/\/+$/, "");
+      const normalizedPendingBase = pending.baseUrl?.replace(/\/+$/, "");
+      if (
+        !isOpenAiBatchSupported(credentials.llmAuditBaseUrl) ||
+        (normalizedPendingBase && normalizedPendingBase !== normalizedCurrentBase)
+      ) {
+        return {
+          feedbackCount: pending.postIds.length,
+          updatedProfile: false,
+          newVersion: null,
+          rationale: `Pending OpenAI audit batch ${pending.batchId} cannot be polled because llmAuditBaseUrl changed.`,
+        };
+      }
+
+      const batch = await getBatch({
+        baseUrl: credentials.llmAuditBaseUrl,
+        apiKey: credentials.llmAuditApiKey,
+        batchId: pending.batchId,
+      });
+
+      if (
+        batch.status === "validating" ||
+        batch.status === "in_progress" ||
+        batch.status === "finalizing"
+      ) {
+        return {
+          feedbackCount: pending.postIds.length,
+          updatedProfile: false,
+          newVersion: null,
+          rationale: `OpenAI audit batch ${pending.batchId} is still ${batch.status}.`,
+        };
+      }
+
+      if (batch.status !== "completed" || !batch.output_file_id) {
+        await clearBatchState();
+        return {
+          feedbackCount: pending.postIds.length,
+          updatedProfile: false,
+          newVersion: null,
+          rationale: `OpenAI audit batch ${pending.batchId} ended with status "${batch.status}".`,
+        };
+      }
+
+      const outputText = await downloadBatchFile({
+        baseUrl: credentials.llmAuditBaseUrl,
+        apiKey: credentials.llmAuditApiKey,
+        fileId: batch.output_file_id,
+      });
+
+      let parsedOutput: ReturnType<typeof parseBatchChatOutput>;
+      try {
+        parsedOutput = parseBatchChatOutput(outputText, pending.customId);
+        gate = llmAuditGateOutputSchema.parse(JSON.parse(stripMarkdownFences(parsedOutput.content)));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn(`[audit-job] invalid output for batch ${pending.batchId}: ${message}`);
+        await clearBatchState();
+        return {
+          feedbackCount: pending.postIds.length,
+          updatedProfile: false,
+          newVersion: null,
+          rationale: `OpenAI audit batch ${pending.batchId} returned invalid output: ${message}`,
+        };
+      }
+
+      // Batch API bills at 50% of standard token pricing.
+      await repo.recordUsage({
+        session_id: null,
+        provider: "llm",
+        model: pending.model,
+        operation: "llm_audit_gate",
+        input_tokens: parsedOutput.inputTokens,
+        output_tokens: parsedOutput.outputTokens,
+        estimated_cost_usd:
+          estimateCostUsd(
+            pending.model,
+            parsedOutput.inputTokens,
+            parsedOutput.outputTokens,
+            settings.model_pricing,
+          ) * 0.5,
+      });
+
+      // @arch-flow-step [AWAIT] Persists parsed gate decision before patching so retries do not re-download or lose the result.
+      await saveBatchState({ ...pending, parsedGate: gate });
     }
-
-    if (batch.status !== "completed" || !batch.output_file_id) {
-      await clearBatchState();
-      return {
-        feedbackCount: pending.postIds.length,
-        updatedProfile: false,
-        newVersion: null,
-        rationale: `OpenAI audit batch ${pending.batchId} ended with status "${batch.status}".`,
-      };
-    }
-
-    const outputText = await downloadBatchFile({
-      baseUrl: credentials.llmAuditBaseUrl,
-      apiKey: credentials.llmAuditApiKey,
-      fileId: batch.output_file_id,
-    });
-    const parsedOutput = parseBatchChatOutput(outputText, pending.customId);
-    const gate = llmAuditGateOutputSchema.parse(
-      JSON.parse(stripMarkdownFences(parsedOutput.content)),
-    );
-
-    // Batch API bills at 50% of standard token pricing.
-    await repo.recordUsage({
-      session_id: null,
-      provider: "llm",
-      model: pending.model,
-      operation: "llm_audit_gate",
-      input_tokens: parsedOutput.inputTokens,
-      output_tokens: parsedOutput.outputTokens,
-      estimated_cost_usd:
-        estimateCostUsd(
-          pending.model,
-          parsedOutput.inputTokens,
-          parsedOutput.outputTokens,
-          settings.model_pricing,
-        ) * 0.5,
-    });
-
-    await clearBatchState();
 
     const feedbackPosts = await repo.listUnauditedFeedbackPosts();
     const pendingSet = new Set(pending.postIds);
     const matchedPosts = feedbackPosts.filter((p) => pendingSet.has(p.id));
+    if (gate.should_update && matchedPosts.length === 0) {
+      await clearBatchState();
+      return {
+        feedbackCount: 0,
+        updatedProfile: false,
+        newVersion: null,
+        rationale: "Pending audit batch completed, but matching posts are already audited or deleted.",
+      };
+    }
+
     const feedbackItems = matchedPosts.map((p) => ({
       text: p.text,
       feedback: p.feedback,
       user_note: p.user_note,
     }));
 
-    return await applyAuditGateDecision({
+    const result = await applyAuditGateDecision({
       repo,
       llm,
       profile,
-      postIds: pending.postIds,
+      postIds: matchedPosts.map((p) => p.id),
       feedbackItems,
       gate,
     });
+    await clearBatchState();
+    return result;
   }
 
   // @arch-flow-step [AWAIT] Loads unaudited feedback posts; exits early when none exist.
@@ -278,6 +340,7 @@ async function runAuditJobInner(repo: SiftRepository): Promise<AuditJobResult> {
       postIds,
       model: credentials.llmAuditModel,
       submittedAt: new Date().toISOString(),
+      baseUrl: credentials.llmAuditBaseUrl,
     });
 
     return {

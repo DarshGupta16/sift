@@ -47,19 +47,35 @@ let runningSession = $derived.by(() => {
 
 let isRunning = $derived(Boolean(runningSession));
 
+let postsFetchSeq = 0;
+let postsAbortController: AbortController | null = null;
+
 async function fetchPostsForSession(sessionId: string) {
+  postsAbortController?.abort();
+  const controller = new AbortController();
+  postsAbortController = controller;
+  const seq = ++postsFetchSeq;
   loadingPosts = true;
   try {
-    const res = await fetch(`/api/posts?session_id=${encodeURIComponent(sessionId)}&limit=150`);
-    if (!res.ok) return;
+    const res = await fetch(`/api/posts?session_id=${encodeURIComponent(sessionId)}&limit=150`, {
+      signal: controller.signal,
+    });
+    if (seq !== postsFetchSeq || controller.signal.aborted || !res.ok) return;
     const body = (await res.json()) as { posts?: PostRecord[] };
-    if (inspectedSession?.id === sessionId && Array.isArray(body.posts)) {
+    if (
+      seq === postsFetchSeq &&
+      !controller.signal.aborted &&
+      inspectedSession?.id === sessionId &&
+      Array.isArray(body.posts)
+    ) {
       sessionPosts = body.posts;
     }
   } catch {
-    // Keep existing posts visible on transient fetch failure.
+    // Keep existing posts visible on abort or transient fetch failure.
   } finally {
-    loadingPosts = false;
+    if (seq === postsFetchSeq) {
+      loadingPosts = false;
+    }
   }
 }
 
@@ -148,6 +164,7 @@ onMount(() => {
   return () => {
     unsub();
     clearInterval(statusInterval);
+    postsAbortController?.abort();
   };
 });
 

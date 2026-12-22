@@ -129,18 +129,7 @@ export async function runHarvestSession(
     const page = await browser.ensurePage();
     pageRef = page;
 
-    graphqlHandler = createGraphqlResponseHandler({
-      repo,
-      llm,
-      sessionId: session.id,
-      detectEndpoint: endpointFromHarvestUrl,
-      onTweets: (tweets) => enqueueUniqueTweets(tweets, queuedIds, tweetQueue),
-      onDomFallback: () => {
-        useDomFallback = true;
-      },
-      logPrefix: "[harvester]",
-    });
-    page.on("response", graphqlHandler.onResponse);
+    // DOM-first extraction: skip GraphQL response interception and read visible DOM tweets directly.
 
     await page.goto("https://x.com/home", { waitUntil: "domcontentloaded", timeout: 30000 });
     if (options.signal?.aborted) {
@@ -197,7 +186,7 @@ export async function runHarvestSession(
           return session;
         }
 
-        if (useDomFallback && tweetQueue.length === 0) {
+        if (tweetQueue.length === 0) {
           const domTweets = await extractTweetsFromDom(page);
           enqueueUniqueTweets(domTweets, queuedIds, tweetQueue);
         }
@@ -212,6 +201,12 @@ export async function runHarvestSession(
         idleScrolls = 0;
 
         if (await repo.hasSeen(tweet.source, tweet.external_id)) {
+          continue;
+        }
+
+        const existingPost = await repo.getPostByExternalId(tweet.source, tweet.external_id);
+        if (existingPost) {
+          await repo.markSeen(tweet.source, tweet.external_id);
           continue;
         }
 
@@ -354,6 +349,17 @@ export async function runHarvestSession(
               waitUntil: "domcontentloaded",
               timeout: 25000,
             });
+            if (pass === "following" && !options.signal?.aborted) {
+              const followingTab = page.locator('[role="tab"]:has-text("Following")').first();
+              const followingVisible = await followingTab
+                .waitFor({ state: "visible", timeout: 2000 })
+                .then(() => true)
+                .catch(() => false);
+              if (followingVisible && !options.signal?.aborted) {
+                await followingTab.click().catch(() => undefined);
+                await sleepMs(1200, options.signal);
+              }
+            }
           }
         }
 
@@ -413,10 +419,6 @@ export async function runHarvestSession(
     });
     return session;
   } finally {
-    graphqlHandler?.close();
-    if (pageRef && graphqlHandler) {
-      pageRef.off("response", graphqlHandler.onResponse);
-    }
     await setViewOnly(false);
   }
 }

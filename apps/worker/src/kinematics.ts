@@ -96,7 +96,52 @@ export async function sleepMs(ms: number, signal?: AbortSignal): Promise<boolean
 }
 
 /**
- * Scrolls downward by one human-sized wheel step.
+ * Scrolls `totalDeltaY` pixels using a cubic ease-in-out curve (`3t^2 - 2t^3`)
+ * so velocity ramps up and down smoothly with bounded per-frame jitter.
+ */
+export async function smoothWheelScroll(
+  page: Page,
+  totalDeltaY: number,
+  signal?: AbortSignal,
+  rng: RngFn = Math.random,
+): Promise<boolean> {
+  if (signal?.aborted) return false;
+  if (totalDeltaY === 0) return true;
+
+  const steps = Math.max(8, Math.min(28, Math.round(Math.abs(totalDeltaY) / 10)));
+  const baseFrameMs = randomBetween(13, 19, rng);
+  let emitted = 0;
+
+  for (let i = 1; i <= steps; i++) {
+    if (signal?.aborted) return false;
+
+    const t = i / steps;
+    const eased = t * t * (3 - 2 * t);
+    const target = Math.round(totalDeltaY * eased);
+    let stepDelta = target - emitted;
+
+    if (i < steps && stepDelta !== 0) {
+      const jitter = 1 + (rng() * 2 - 1) * 0.12;
+      stepDelta = Math.round(stepDelta * jitter);
+    } else if (i === steps) {
+      stepDelta = totalDeltaY - emitted;
+    }
+
+    if (stepDelta !== 0) {
+      await page.mouse.wheel(0, stepDelta);
+      emitted += stepDelta;
+    }
+
+    const frameMs = Math.max(8, Math.round(baseFrameMs * (1 + (rng() * 2 - 1) * 0.15)));
+    const ok = await sleepMs(frameMs, signal);
+    if (!ok) return false;
+  }
+
+  return true;
+}
+
+/**
+ * Scrolls downward by one human-sized, velocity-curved wheel step.
  */
 export async function humanScrollDown(
   page: Page,
@@ -105,12 +150,14 @@ export async function humanScrollDown(
 ): Promise<boolean> {
   if (signal?.aborted) return false;
   const deltaY = scrollStepPx(config);
-  await page.mouse.wheel(0, deltaY);
+  const ok = await smoothWheelScroll(page, deltaY, signal);
+  if (!ok) return false;
   return sleepMs(microScrollIntervalMs(config), signal);
 }
 
 /**
- * Dwells for `totalMs`, performing gentle micro-scrolls during longer reads.
+ * Dwells for `totalMs`, simulating human paragraph reading:
+ * pause to read what is in view, then smoothly scroll to the next section.
  */
 export async function readWithMicroScrolls(
   page: Page,
@@ -121,12 +168,18 @@ export async function readWithMicroScrolls(
   let remaining = totalMs;
   while (remaining > 0) {
     if (signal?.aborted) return false;
-    const chunk = Math.min(remaining, microScrollIntervalMs(config));
+    const readPauseMs = Math.round(randomBetween(1400, 3200, Math.random));
+    const chunk = Math.min(remaining, readPauseMs);
     const ok = await sleepMs(chunk, signal);
     if (!ok) return false;
     remaining -= chunk;
-    if (remaining > 600) {
-      await page.mouse.wheel(0, Math.round(scrollStepPx(config) * 0.45));
+    if (remaining > 800) {
+      const microOk = await smoothWheelScroll(
+        page,
+        Math.round(scrollStepPx(config) * 0.55),
+        signal,
+      );
+      if (!microOk) return false;
     }
   }
   return true;

@@ -502,6 +502,7 @@ export async function runHarvestSession(
     });
     return session;
   } finally {
+    await browser.close().catch(() => undefined);
     await setViewOnly(false);
   }
 }

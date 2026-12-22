@@ -17,14 +17,18 @@ import {
   type GraphqlHandlerHandle,
 } from "./harvest/graphql-handler";
 import { collectSelfThread, expandShowMoreIfVisible } from "./harvest/thread-expander";
+import {
+  bringTweetIntoView,
+  findTweetInViewport,
+  getVisibleTweetsInViewport,
+  readTweetInViewport,
+} from "./harvest/viewport-reader";
 import { runBriefJob } from "./jobs/brief-job";
 import {
-  computeDwellMs,
-  countWords,
+  effectiveKinematicsForPost,
   humanScrollDown,
   lowAlignDwellMs,
   promotedWatchDwellMs,
-  readWithMicroScrolls,
   sleepMs,
 } from "./kinematics";
 
@@ -236,9 +240,12 @@ export async function runHarvestSession(
           continue;
         }
 
-        const expandedText = await expandShowMoreIfVisible(page, tweet.external_id, options.signal);
-        const finalText =
-          expandedText && expandedText.length > tweet.text.length ? expandedText : tweet.text;
+        const viewportTweet = await findTweetInViewport(page, tweet.external_id);
+        if (viewportTweet) {
+          await bringTweetIntoView(page, viewportTweet, options.signal);
+        }
+
+        const finalText = tweet.text;
 
         let post = await repo.upsertPost({
           source: tweet.source,
@@ -325,6 +332,23 @@ export async function runHarvestSession(
           }
         }
 
+        // Only expand "Show more" on relevant or watchlist-triggered posts, then pause & refresh.
+        if (
+          (relevance >= settings.default_relevance_threshold || watchlistTriggered) &&
+          !tweet.is_promoted &&
+          !options.signal?.aborted
+        ) {
+          const expandedText = await expandShowMoreIfVisible(
+            page,
+            tweet.external_id,
+            options.signal,
+          );
+          if (expandedText && expandedText.length > post.text.length) {
+            await sleepMs(1000, options.signal);
+            post = await repo.updatePost(post.id, { text: expandedText });
+          }
+        }
+
         const shouldExpandThread =
           (isThreadProb >= THREAD_PROB_TRIGGER || tweet.has_self_thread_cue) &&
           relevance >= THREAD_RELEVANCE_FLOOR;
@@ -377,10 +401,16 @@ export async function runHarvestSession(
             }
           }
           if (!options.signal?.aborted) {
-            await page.goto("https://x.com/home", {
-              waitUntil: "domcontentloaded",
-              timeout: 25000,
-            });
+            await page
+              .goBack({ waitUntil: "domcontentloaded", timeout: 15000 })
+              .catch(() => undefined);
+            await sleepMs(800, options.signal);
+            if (!page.url().includes("/home") && !options.signal?.aborted) {
+              await page.goto("https://x.com/home", {
+                waitUntil: "domcontentloaded",
+                timeout: 25000,
+              });
+            }
             if (pass === "following" && !options.signal?.aborted) {
               const followingTab = page.locator('[role="tab"]:has-text("Following")').first();
               const followingVisible = await followingTab
@@ -409,8 +439,18 @@ export async function runHarvestSession(
         if (tweet.is_promoted && watchlistTriggered) {
           await sleepMs(promotedWatchDwellMs(settings.kinematics_config), options.signal);
         } else if (relevance >= settings.default_relevance_threshold || watchlistTriggered) {
-          const dwellMs = computeDwellMs(countWords(post.text), settings.kinematics_config);
-          await readWithMicroScrolls(page, dwellMs, settings.kinematics_config, options.signal);
+          const effectiveConfig = effectiveKinematicsForPost(
+            settings.kinematics_config,
+            relevance,
+            post.text,
+          );
+          await readTweetInViewport(
+            page,
+            tweet.external_id,
+            post.text,
+            effectiveConfig,
+            options.signal,
+          );
         } else {
           await sleepMs(lowAlignDwellMs(settings.kinematics_config), options.signal);
         }
@@ -419,7 +459,14 @@ export async function runHarvestSession(
           return await markAborted();
         }
 
-        await humanScrollDown(page, settings.kinematics_config, options.signal);
+        // Only scroll down when no unread tweets remain visible in the viewport.
+        const remainingVisible = await getVisibleTweetsInViewport(page);
+        const hasUnreadInViewport = remainingVisible.some(
+          (v) => v.externalId !== tweet.external_id && tweetQueue.some((q) => q.external_id === v.externalId),
+        );
+        if (!hasUnreadInViewport) {
+          await humanScrollDown(page, settings.kinematics_config, options.signal);
+        }
       }
     }
 

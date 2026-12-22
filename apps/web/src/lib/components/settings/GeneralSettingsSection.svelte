@@ -5,6 +5,11 @@ import type {
   ModelPricingMap,
   ScheduleWindow,
 } from "@sift/core";
+
+const DEFAULT_KINEMATICS_DEFAULTS = {
+  base_wpm: 400,
+  wpm_jitter_ratio: 0.18,
+} as const;
 import WindowEditor from "$lib/components/WindowEditor.svelte";
 
 interface GeneralSettingsData {
@@ -135,15 +140,57 @@ async function saveGeneralSettings() {
   </div>
 
   {#if kinematics}
+    {@const baseWpmModified = kinematics.base_wpm !== DEFAULT_KINEMATICS_DEFAULTS.base_wpm}
+    {@const jitterModified = kinematics.wpm_jitter_ratio !== DEFAULT_KINEMATICS_DEFAULTS.wpm_jitter_ratio}
     <div class="grid gap-4 sm:grid-cols-2 text-sm pt-2">
-      <label class="block space-y-1">
-        <span class="font-mono text-xs uppercase tracking-wider" style="color: var(--sift-muted);">Base Reading Speed (WPM)</span>
+      <div
+        class="space-y-1 transition-colors"
+        style={baseWpmModified ? "border-left: 2px solid var(--sift-accent); padding-left: 0.625rem;" : ""}
+      >
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-mono text-xs uppercase tracking-wider" style="color: var(--sift-muted);">
+            Base Reading Speed (WPM)
+          </span>
+          {#if baseWpmModified}
+            <button
+              type="button"
+              onclick={() => {
+                if (kinematics) kinematics.base_wpm = DEFAULT_KINEMATICS_DEFAULTS.base_wpm;
+              }}
+              class="font-mono text-[10px] underline underline-offset-2"
+              style="color: var(--sift-accent);"
+              title="Reset to default ({DEFAULT_KINEMATICS_DEFAULTS.base_wpm})"
+            >
+              Modified · Reset ({DEFAULT_KINEMATICS_DEFAULTS.base_wpm})
+            </button>
+          {/if}
+        </div>
         <input type="number" min="100" max="600" bind:value={kinematics.base_wpm} class="sift-input w-full rounded px-3 py-2 font-mono text-xs" />
-      </label>
-      <label class="block space-y-1">
-        <span class="font-mono text-xs uppercase tracking-wider" style="color: var(--sift-muted);">WPM Jitter Ratio</span>
+      </div>
+      <div
+        class="space-y-1 transition-colors"
+        style={jitterModified ? "border-left: 2px solid var(--sift-accent); padding-left: 0.625rem;" : ""}
+      >
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-mono text-xs uppercase tracking-wider" style="color: var(--sift-muted);">
+            WPM Jitter Ratio
+          </span>
+          {#if jitterModified}
+            <button
+              type="button"
+              onclick={() => {
+                if (kinematics) kinematics.wpm_jitter_ratio = DEFAULT_KINEMATICS_DEFAULTS.wpm_jitter_ratio;
+              }}
+              class="font-mono text-[10px] underline underline-offset-2"
+              style="color: var(--sift-accent);"
+              title="Reset to default ({DEFAULT_KINEMATICS_DEFAULTS.wpm_jitter_ratio})"
+            >
+              Modified · Reset ({DEFAULT_KINEMATICS_DEFAULTS.wpm_jitter_ratio})
+            </button>
+          {/if}
+        </div>
         <input type="number" min="0" max="0.8" step="0.02" bind:value={kinematics.wpm_jitter_ratio} class="sift-input w-full rounded px-3 py-2 font-mono text-xs" />
-      </label>
+      </div>
     </div>
   {/if}
 

@@ -4,7 +4,12 @@ import type { Page } from "playwright";
 export type RngFn = () => number;
 
 const MIN_RELEVANT_DWELL_MS = 1200;
-const MAX_RELEVANT_DWELL_MS = 45000;
+
+export const MULTIPARAGRAPH_MIN_WORDS = 240;
+export const HIGH_RELEVANCE_THRESHOLD = 0.9;
+export const DECENT_RELEVANCE_THRESHOLD = 0.7;
+export const HIGH_RELEVANCE_WPM_RATIO = 0.8;
+export const DECENT_RELEVANCE_WPM_RATIO = 0.9;
 
 function randomBetween(min: number, max: number, rng: RngFn): number {
   const low = Math.min(min, max);
@@ -23,7 +28,7 @@ export function countWords(text: string): number {
 
 /**
  * Computes human-paced reading dwell duration in milliseconds grounded in
- * `base_wpm` ± `wpm_jitter_ratio` (default 238 WPM ± 26% per Brysbaert 2019).
+ * `base_wpm` ± `wpm_jitter_ratio`. No upper cap; `session_timeout_min` bounds runaway sessions.
  */
 export function computeDwellMs(
   wordCount: number,
@@ -34,7 +39,43 @@ export function computeDwellMs(
   const jitterFactor = 1 + (rng() * 2 - 1) * config.wpm_jitter_ratio;
   const effectiveWpm = Math.max(60, config.base_wpm * jitterFactor);
   const rawMs = (words / effectiveWpm) * 60_000;
-  return Math.round(Math.min(MAX_RELEVANT_DWELL_MS, Math.max(MIN_RELEVANT_DWELL_MS, rawMs)));
+  return Math.round(Math.max(MIN_RELEVANT_DWELL_MS, rawMs));
+}
+
+/**
+ * Counts non-empty paragraphs split on line breaks.
+ */
+export function countParagraphs(text: string): number {
+  return text
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0).length;
+}
+
+/**
+ * Adjusts reading kinematics based on Jev relevance score and post length/structure.
+ * - relevance >= 0.90 && multi-paragraph (>= 2) && >= 240 words -> 0.80x base_wpm
+ * - relevance >= 0.70 -> 0.90x base_wpm
+ * - otherwise -> 1.0x base_wpm
+ */
+export function effectiveKinematicsForPost(
+  config: KinematicsConfig,
+  relevance: number,
+  text: string,
+): KinematicsConfig {
+  const wordCount = countWords(text);
+  const paragraphCount = countParagraphs(text);
+  if (
+    relevance >= HIGH_RELEVANCE_THRESHOLD &&
+    paragraphCount >= 2 &&
+    wordCount >= MULTIPARAGRAPH_MIN_WORDS
+  ) {
+    return { ...config, base_wpm: Math.round(config.base_wpm * HIGH_RELEVANCE_WPM_RATIO) };
+  }
+  if (relevance >= DECENT_RELEVANCE_THRESHOLD) {
+    return { ...config, base_wpm: Math.round(config.base_wpm * DECENT_RELEVANCE_WPM_RATIO) };
+  }
+  return config;
 }
 
 /**

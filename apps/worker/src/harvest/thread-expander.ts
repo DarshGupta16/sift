@@ -1,4 +1,4 @@
-import type { ParsedTweet } from "@sift/core";
+import { isXDomain, type ParsedTweet } from "@sift/core";
 import type { Page } from "playwright";
 import { clickPauseMs, sleepMs } from "../kinematics";
 
@@ -18,7 +18,11 @@ export async function expandShowMoreIfVisible(
       .locator(`article[data-testid="tweet"]:has(a[href*="/status/${tweetId}"])`)
       .first();
     const showMore = article.locator('[data-testid="tweet-text-show-more-link"]').first();
-    if (await showMore.isVisible({ timeout: 500 }).catch(() => false)) {
+    const showMoreVisible = await showMore
+      .waitFor({ state: "visible", timeout: 500 })
+      .then(() => true)
+      .catch(() => false);
+    if (showMoreVisible) {
       await showMore.click({ timeout: 2000 }).catch(() => undefined);
       await sleepMs(450, signal);
       const expanded = await article
@@ -48,6 +52,10 @@ export async function collectSelfThread(
   signal?: AbortSignal,
 ): Promise<{ text: string; count: number }> {
   if (signal?.aborted) {
+    return { text: tweet.text, count: 1 };
+  }
+  if (!isXDomain(tweet.url)) {
+    console.warn(`[thread-expander] refusing non-X URL navigation: ${tweet.url}`);
     return { text: tweet.text, count: 1 };
   }
   await page.goto(tweet.url, { waitUntil: "domcontentloaded", timeout: 25000 });

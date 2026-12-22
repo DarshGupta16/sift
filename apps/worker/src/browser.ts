@@ -18,6 +18,7 @@ function removeStaleLocks(profileDir: string): void {
 }
 
 let currentViewOnly = false;
+let viewOnlyQueue: Promise<void> = Promise.resolve();
 
 export function isViewOnly(): boolean {
   return currentViewOnly;
@@ -26,29 +27,33 @@ export function isViewOnly(): boolean {
 /**
  * Toggles server-side x11vnc view-only mode (non-fatal if x11vnc is absent in dev).
  */
-export async function setViewOnly(enabled: boolean): Promise<void> {
-  const mode = enabled ? "viewonly" : "noviewonly";
-  currentViewOnly = enabled;
-  try {
-    const proc = Bun.spawn(["x11vnc", "-R", mode], {
-      stdout: "ignore",
-      stderr: "ignore",
-    });
-    const timeout = new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        try {
-          proc.kill("SIGKILL");
-        } catch {
-          // Process may have already exited.
-        }
-        resolve();
-      }, 5_000);
-      void proc.exited.finally(() => clearTimeout(timer));
-    });
-    await Promise.race([proc.exited.then(() => undefined), timeout]);
-  } catch {
-    // Non-fatal on environments without x11vnc
-  }
+export function setViewOnly(enabled: boolean): Promise<void> {
+  const next = viewOnlyQueue.then(async () => {
+    const mode = enabled ? "viewonly" : "noviewonly";
+    try {
+      const proc = Bun.spawn(["x11vnc", "-R", mode], {
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      const timeout = new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          try {
+            proc.kill("SIGKILL");
+          } catch {
+            // Process may have already exited.
+          }
+          resolve();
+        }, 5_000);
+        void proc.exited.finally(() => clearTimeout(timer));
+      });
+      await Promise.race([proc.exited.then(() => undefined), timeout]);
+      currentViewOnly = enabled;
+    } catch {
+      // Non-fatal on environments without x11vnc
+    }
+  });
+  viewOnlyQueue = next;
+  return next;
 }
 
 /**
@@ -67,16 +72,22 @@ export class BrowserManager {
   ) {}
 
   isOpen(): boolean {
-    return this.context !== null || this.interactiveProc !== null;
+    return (
+      this.context !== null ||
+      (this.interactiveProc !== null && this.interactiveProc.exitCode === null)
+    );
   }
 
   private async closeInteractive(): Promise<void> {
     if (!this.interactiveProc) return;
     const proc = this.interactiveProc;
     this.interactiveProc = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       proc.kill("SIGTERM");
-      const timeout = new Promise<void>((resolve) => setTimeout(resolve, 5000));
+      const timeout = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, 5000);
+      });
       await Promise.race([proc.exited.then(() => undefined), timeout]);
       if (proc.exitCode === null) {
         proc.kill("SIGKILL");
@@ -84,6 +95,8 @@ export class BrowserManager {
       }
     } catch {
       // Process may have already exited.
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }
 
@@ -116,8 +129,16 @@ export class BrowserManager {
       ],
     });
 
-    const pages = this.context.pages();
-    this.page = pages.length > 0 ? pages[0] : await this.context.newPage();
+    const context = this.context;
+    context.on("close", () => {
+      if (this.context === context) {
+        this.context = null;
+        this.page = null;
+      }
+    });
+
+    const pages = context.pages();
+    this.page = pages.length > 0 ? pages[0] : await context.newPage();
     return this.page;
   }
 

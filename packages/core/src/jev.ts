@@ -207,17 +207,20 @@ export class JevScorer {
       estimated_cost_usd: estimateCostUsd(resolvedModel, inputTokens, outputTokens, this.pricing),
     });
 
+    const readFiniteUnit = (v: unknown): number =>
+      typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0;
+
     const readNoul = (key: string): number => {
       const answer = response.answers[key];
-      return typeof answer?.noul === "number" ? answer.noul : 0;
+      return readFiniteUnit(answer?.noul);
     };
 
     const substanceAnswer = response.answers.substance;
     const rawProbs = (substanceAnswer?.probabilities ?? {}) as Record<string, number>;
     const substanceProbs: SubstanceProbs = {
-      "0": typeof rawProbs["0"] === "number" ? rawProbs["0"] : 0,
-      "1": typeof rawProbs["1"] === "number" ? rawProbs["1"] : 0,
-      "2": typeof rawProbs["2"] === "number" ? rawProbs["2"] : 0,
+      "0": readFiniteUnit(rawProbs["0"]),
+      "1": readFiniteUnit(rawProbs["1"]),
+      "2": readFiniteUnit(rawProbs["2"]),
     };
 
     const watchlistMatches: WatchlistMatch[] = enabledRules.map((rule) => ({
@@ -229,9 +232,11 @@ export class JevScorer {
     return {
       jev_model: resolvedModel,
       relevance: readNoul("relevance"),
-      substance_score: typeof substanceAnswer?.score === "number" ? substanceAnswer.score : 0,
-      substance_confidence:
-        typeof substanceAnswer?.confidence === "number" ? substanceAnswer.confidence : 0,
+      substance_score:
+        typeof substanceAnswer?.score === "number" && Number.isFinite(substanceAnswer.score)
+          ? substanceAnswer.score
+          : 0,
+      substance_confidence: readFiniteUnit(substanceAnswer?.confidence),
       substance_probs: substanceProbs,
       is_thread_prob: readNoul("is_thread"),
       is_breaking_news: readNoul("is_breaking_news"),

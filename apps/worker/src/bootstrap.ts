@@ -18,6 +18,18 @@ import { humanScrollDown, sleepMs } from "./kinematics";
 
 const MAX_BOOTSTRAP_SAMPLES = 150;
 
+const RESERVED_HANDLES = new Set([
+  "home",
+  "i",
+  "explore",
+  "notifications",
+  "messages",
+  "search",
+  "settings",
+  "compose",
+]);
+const HANDLE_PATTERN = /^[A-Za-z0-9_]{1,15}$/;
+
 async function detectOwnHandle(page: Page): Promise<string | null> {
   try {
     const href = await page
@@ -25,7 +37,10 @@ async function detectOwnHandle(page: Page): Promise<string | null> {
       .first()
       .getAttribute("href", { timeout: 5000 });
     const handle = href?.replace(/^\//, "").split("/")[0]?.trim();
-    return handle || null;
+    if (!handle || RESERVED_HANDLES.has(handle.toLowerCase()) || !HANDLE_PATTERN.test(handle)) {
+      return null;
+    }
+    return handle;
   } catch {
     return null;
   }
@@ -121,6 +136,17 @@ export async function runBootstrapSession(
     for (const targetUrl of urls) {
       if (signal?.aborted || collected.length >= MAX_BOOTSTRAP_SAMPLES) break;
       await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 25000 });
+      const loopWall = await browser.detectAuthWall(page);
+      if (loopWall) {
+        await repo.updateSettings({ x_auth_status: "auth_required" });
+        session = await repo.updateSession(session.id, {
+          status: "auth_required",
+          ended_at: new Date().toISOString(),
+          posts_harvested: collected.length,
+          error_message: loopWall,
+        });
+        return { session, draft: null };
+      }
       await sleepMs(1500, signal);
 
       for (let scroll = 0; scroll < 6; scroll++) {
@@ -131,7 +157,9 @@ export async function runBootstrapSession(
       }
     }
 
-    await repo.updateSettings({ last_bootstrap_at: new Date().toISOString() });
+    if (!signal?.aborted && collected.length > 0) {
+      await repo.updateSettings({ last_bootstrap_at: new Date().toISOString() });
+    }
 
     let draft: {
       human_summary: string;
@@ -150,17 +178,19 @@ export async function runBootstrapSession(
         sessionId: session.id,
         checkCnlField: (out) => out.telegraphic_instructions,
       });
-      draft = {
-        human_summary: compiled.human_summary,
-        telegraphic_instructions: compiled.telegraphic_instructions,
-        sample_count: collected.length,
-      };
-      await repo.createTasteProfileVersion({
-        human_summary: compiled.human_summary.trim(),
-        telegraphic_instructions: compiled.telegraphic_instructions.trim(),
-        compile_mode: "bootstrap",
-        audit_diff_note: `Bootstrap draft from ${collected.length} scraped X posts`,
-      });
+      if (!signal?.aborted) {
+        draft = {
+          human_summary: compiled.human_summary,
+          telegraphic_instructions: compiled.telegraphic_instructions,
+          sample_count: collected.length,
+        };
+        await repo.createTasteProfileVersion({
+          human_summary: compiled.human_summary.trim(),
+          telegraphic_instructions: compiled.telegraphic_instructions.trim(),
+          compile_mode: "bootstrap",
+          audit_diff_note: `Bootstrap draft from ${collected.length} scraped X posts`,
+        });
+      }
     }
 
     session = await repo.updateSession(session.id, {

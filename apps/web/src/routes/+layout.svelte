@@ -11,13 +11,23 @@ import { liveStore } from "$lib/stores/live.svelte";
 let { data, children } = $props();
 
 onMount(() => {
-  return liveStore.connect();
+  const disconnect = liveStore.connect();
+  return () => {
+    if (invalidateTimer) {
+      clearTimeout(invalidateTimer);
+      invalidateTimer = null;
+    }
+    disconnect();
+  };
 });
 
 let lastRevision = 0;
 let invalidateTimer: ReturnType<typeof setTimeout> | null = null;
 
 function shouldInvalidateForEvent(collection: string, pathname: string): boolean {
+  if (collection === "settings") {
+    return true;
+  }
   if (pathname.startsWith("/onboarding")) {
     return collection === "sessions";
   }

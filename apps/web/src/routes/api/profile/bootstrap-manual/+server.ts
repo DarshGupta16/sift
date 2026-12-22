@@ -8,6 +8,7 @@ import type { RequestHandler } from "./$types";
 const manualSchema = z.object({
   description: z
     .string()
+    .trim()
     .min(10, "Please write at least a short sentence describing your interests."),
 });
 

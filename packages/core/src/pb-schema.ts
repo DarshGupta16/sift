@@ -49,6 +49,9 @@ function buildCollectionDefs(sessionCollectionId: string): CollectionDef[] {
         { name: "error_message", type: "text" },
         { name: "drift_alert", type: "bool" },
       ],
+      indexes: [
+        "CREATE UNIQUE INDEX idx_sessions_single_running ON sessions (status) WHERE status = 'running'",
+      ],
     },
     {
       name: COLLECTIONS.posts,
@@ -241,13 +244,33 @@ async function upsertCollection(pb: PocketBase, def: CollectionDef): Promise<str
       existingFields.map((f: Record<string, unknown>) => String(f.name ?? "")),
     );
     const missingFields = def.fields.filter((f) => !existingNames.has(String(f.name ?? "")));
+    let fieldsChanged = missingFields.length > 0;
+    const defFieldMap = new Map(def.fields.map((f) => [f.name, f]));
+    const updatedExistingFields = existingFields.map((field: Record<string, unknown>) => {
+      const defField = defFieldMap.get(String(field.name ?? ""));
+      if (
+        defField &&
+        defField.type === "select" &&
+        Array.isArray(defField.values) &&
+        Array.isArray(field.values)
+      ) {
+        const currentValues = field.values.map(String);
+        const currentSet = new Set(currentValues);
+        const missingValues = defField.values.filter((v) => !currentSet.has(v));
+        if (missingValues.length > 0) {
+          fieldsChanged = true;
+          return { ...field, values: [...currentValues, ...missingValues] };
+        }
+      }
+      return field;
+    });
     await pb.collections.update(existing.id, {
       listRule: null,
       viewRule: null,
       createRule: null,
       updateRule: null,
       deleteRule: null,
-      ...(missingFields.length > 0 ? { fields: [...existingFields, ...missingFields] } : {}),
+      ...(fieldsChanged ? { fields: [...updatedExistingFields, ...missingFields] } : {}),
       indexes: def.indexes ?? existing.indexes ?? [],
     });
     return existing.id;

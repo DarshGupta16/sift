@@ -19,7 +19,22 @@ const settingsPatchSchema = z.object({
   curated_feed_limit: z.number().int().min(5).max(200).optional(),
   post_ttl_days: z.number().int().min(1).max(365).optional(),
   seen_ttl_days: z.number().int().min(1).max(365).optional(),
-  timezone: z.string().min(1).optional(),
+  timezone: z
+    .string()
+    .trim()
+    .min(1)
+    .refine(
+      (tz) => {
+        try {
+          Intl.DateTimeFormat(undefined, { timeZone: tz });
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      { message: "Invalid IANA timezone" },
+    )
+    .optional(),
   kinematics_config: kinematicsConfigSchema.optional(),
   model_pricing: modelPricingMapSchema.optional(),
 });

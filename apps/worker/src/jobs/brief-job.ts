@@ -8,12 +8,26 @@ import { resolveRuntimeClients } from "../credentials";
 
 export { getLocalDateString };
 
+let inFlightBrief: Promise<BriefRecord | null> | null = null;
+
 /**
  * @arch-archetype worker
  * @arch-summary Synthesizes and upserts the Daily Brief for the local calendar date over the full post corpus. Skips synthesis when LLM credentials remain unconfigured.
  * @arch-assumes Settings timezone resolves to a valid IANA zone.
  */
-export async function runBriefJob(
+export function runBriefJob(
+  repo: SiftRepository,
+  sessionId: string | null = null,
+  dateOverride?: string,
+): Promise<BriefRecord | null> {
+  if (inFlightBrief) return inFlightBrief;
+  inFlightBrief = runBriefJobInner(repo, sessionId, dateOverride).finally(() => {
+    inFlightBrief = null;
+  });
+  return inFlightBrief;
+}
+
+async function runBriefJobInner(
   repo: SiftRepository,
   sessionId: string | null = null,
   dateOverride?: string,

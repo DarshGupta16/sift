@@ -120,11 +120,7 @@ export class MemoryRepository implements SiftRepository {
 
   async listUnauditedFeedbackPosts(): Promise<PostRecord[]> {
     return [...this.posts.values()]
-      .filter(
-        (p) =>
-          !p.feedback_audited &&
-          (p.feedback === "down" || (p.user_note !== null && p.user_note.trim().length > 0)),
-      )
+      .filter((p) => !p.feedback_audited && (p.feedback === "down" || Boolean(p.user_note?.trim())))
       .sort((a, b) => a.harvested_at.localeCompare(b.harvested_at))
       .map((r) => structuredClone(r));
   }
@@ -264,10 +260,14 @@ export class MemoryRepository implements SiftRepository {
     return structuredClone(updated);
   }
 
-  async getRunningSession(): Promise<SessionRecord | null> {
-    const running = [...this.sessions.values()]
+  private findRunningSessionSync(): SessionRecord | undefined {
+    return [...this.sessions.values()]
       .filter((s) => s.status === "running")
       .sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
+  }
+
+  async getRunningSession(): Promise<SessionRecord | null> {
+    const running = this.findRunningSessionSync();
     return running ? structuredClone(running) : null;
   }
 
@@ -285,7 +285,7 @@ export class MemoryRepository implements SiftRepository {
 
   async createSession(input: Omit<SessionRecord, "id">): Promise<SessionRecord> {
     if (input.status === "running") {
-      const running = await this.getRunningSession();
+      const running = this.findRunningSessionSync();
       if (running) {
         throw new Error(`Single-browser lock active: session ${running.id} is already running.`);
       }
@@ -302,7 +302,7 @@ export class MemoryRepository implements SiftRepository {
     const existing = this.sessions.get(id);
     if (!existing) throw new Error(`Session not found: ${id}`);
     if (patch.status === "running") {
-      const running = await this.getRunningSession();
+      const running = this.findRunningSessionSync();
       if (running && running.id !== id) {
         throw new Error(`Single-browser lock active: session ${running.id} is already running.`);
       }
@@ -397,8 +397,7 @@ export class MemoryRepository implements SiftRepository {
     for (const [id, post] of [...this.posts.entries()]) {
       if (post.pinned) continue;
       if (post.harvested_at >= postCutoffIso) continue;
-      const hasActionableFeedback =
-        post.feedback === "down" || (post.user_note !== null && post.user_note.trim().length > 0);
+      const hasActionableFeedback = post.feedback === "down" || Boolean(post.user_note?.trim());
       if (hasActionableFeedback && !post.feedback_audited) {
         continue;
       }

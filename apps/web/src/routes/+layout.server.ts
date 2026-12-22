@@ -1,4 +1,4 @@
-import { redirect } from "@sveltejs/kit";
+import { isRedirect, redirect } from "@sveltejs/kit";
 import { hasEncryptionKey, sanitizeSettingsResponse } from "$lib/server/credentials";
 import { getRepo } from "$lib/server/repo";
 import type { LayoutServerLoad } from "./$types";
@@ -12,7 +12,11 @@ export const load: LayoutServerLoad = async ({ url }) => {
       repo.listSessions(1),
     ]);
 
-    if (!settings.onboarding_completed && url.pathname === "/") {
+    if (
+      !settings.onboarding_completed &&
+      !url.pathname.startsWith("/onboarding") &&
+      !url.pathname.startsWith("/api/")
+    ) {
       throw redirect(302, "/onboarding");
     }
 
@@ -28,7 +32,7 @@ export const load: LayoutServerLoad = async ({ url }) => {
       pbReady: true,
     };
   } catch (err) {
-    if (err && typeof err === "object" && "status" in err && "location" in err) {
+    if (isRedirect(err)) {
       throw err;
     }
     return {

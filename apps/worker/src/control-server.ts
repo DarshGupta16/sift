@@ -21,7 +21,7 @@ function json(data: unknown, status = 200): Response {
 }
 
 function isAuthorized(req: Request, expectedToken: string): boolean {
-  if (!expectedToken) return true;
+  if (!expectedToken) return false;
   const header = req.headers.get("authorization") ?? "";
   if (!header.startsWith("Bearer ")) return false;
   const provided = header.slice("Bearer ".length);
@@ -52,6 +52,7 @@ export function startControlServer(params: {
   const { port, repo, browser } = params;
   const coordinator = params.coordinator ?? new SessionCoordinator();
   const controlToken = params.controlToken ?? process.env.WORKER_CONTROL_TOKEN ?? "";
+  let browserBusy = false;
 
   const server = Bun.serve({
     port,
@@ -71,6 +72,7 @@ export function startControlServer(params: {
             view_only: isViewOnly(),
             novnc_ready: true,
             session_running: coordinator.isBusy() || running !== null,
+            session_paused: coordinator.isPaused(),
             running_session_id: activeSessionId,
           });
         }
@@ -82,80 +84,95 @@ export function startControlServer(params: {
 
         // @arch-flow-step [AWAIT] Opens interactive Chromium login page when coordinator lock sits idle; returns 409 otherwise.
         if (req.method === "POST" && pathname === "/browser/open-login") {
-          if (coordinator.isBusy()) {
+          if (coordinator.isBusy() || browserBusy) {
             return json({ ok: false, error: "A session is currently running." }, 409);
           }
-          await browser.openLoginPage();
-          return json({ ok: true });
+          browserBusy = true;
+          try {
+            await browser.openLoginPage();
+            return json({ ok: true });
+          } finally {
+            browserBusy = false;
+          }
         }
 
         // @arch-flow-step [AWAIT] Verifies X authentication cookies and timeline DOM when coordinator lock sits idle.
         if (req.method === "POST" && pathname === "/browser/verify-auth") {
-          if (coordinator.isBusy()) {
+          if (coordinator.isBusy() || browserBusy) {
             return json({ ok: false, error: "A session is currently running." }, 409);
           }
-          const result = await browser.verifyAuthenticated();
-          return json({
-            ok: true,
-            authenticated: result.authenticated,
-            reason: result.reason,
-          });
+          browserBusy = true;
+          try {
+            const result = await browser.verifyAuthenticated();
+            return json({
+              ok: true,
+              authenticated: result.authenticated,
+              reason: result.reason,
+            });
+          } finally {
+            browserBusy = false;
+          }
         }
 
-        // @arch-flow-step [LOCK] Acquires manual session lock and validates optional feed_mode and session_post_cap overrides.
+        // @arch-flow-step [LOCK] Validates optional feed_mode and session_post_cap overrides, then acquires manual session lock.
         if (req.method === "POST" && pathname === "/sessions/run") {
-          const slot = coordinator.tryAcquire("manual");
-          if (!slot) {
-            return json({ ok: false, error: "A session is already running." }, 409);
-          }
-
           let rawBody: unknown = {};
           const rawText = await req.text();
           if (rawText.trim().length > 0) {
             try {
               rawBody = JSON.parse(rawText);
             } catch {
-              coordinator.release(slot.controller);
               return json({ ok: false, error: "Invalid JSON body." }, 400);
             }
           }
 
           const parsed = runSessionBodySchema.safeParse(rawBody);
           if (!parsed.success) {
-            coordinator.release(slot.controller);
             return json({ ok: false, error: parsed.error.message }, 400);
           }
 
-          const running = await repo.getRunningSession().catch((err) => {
-            coordinator.release(slot.controller);
-            throw err;
-          });
-          if (running) {
-            coordinator.release(slot.controller);
-            return json(
-              { ok: false, error: "A session is already running.", session_id: running.id },
-              409,
-            );
+          if (browserBusy) {
+            return json({ ok: false, error: "A browser action is currently running." }, 409);
           }
 
-          void runHarvestSession(repo, browser, {
-            windowLabel: "manual",
-            feedModeOverride: parsed.data.feed_mode as FeedMode | undefined,
-            postCapOverride: parsed.data.session_post_cap,
-            signal: slot.controller.signal,
-            onSessionCreated: (id) => coordinator.setSessionId(slot.controller, id),
-          })
-            .catch((err) => {
-              console.error(
-                "[control-server] manual session error:",
-                err instanceof Error ? err.message : String(err),
-              );
-            })
-            .finally(() => {
-              coordinator.release(slot.controller);
-            });
+          const slot = coordinator.tryAcquire("manual");
+          if (!slot) {
+            return json({ ok: false, error: "A session is already running." }, 409);
+          }
 
-          return json({ ok: true, started: true, session_id: slot.sessionId }, 202);
+          try {
+            const running = await repo.getRunningSession();
+            if (running) {
+              coordinator.release(slot.controller);
+              return json(
+                { ok: false, error: "A session is already running.", session_id: running.id },
+                409,
+              );
+            }
+
+            void runHarvestSession(repo, browser, {
+              windowLabel: "manual",
+              feedModeOverride: parsed.data.feed_mode as FeedMode | undefined,
+              postCapOverride: parsed.data.session_post_cap,
+              signal: slot.controller.signal,
+              waitIfPaused: () => coordinator.waitIfPaused(slot.controller),
+              onSessionCreated: (id) => coordinator.setSessionId(slot.controller, id),
+            })
+              .catch((err) => {
+                console.error(
+                  "[control-server] manual session error:",
+                  err instanceof Error ? err.message : String(err),
+                );
+              })
+              .finally(() => {
+                coordinator.release(slot.controller);
+              });
+
+            return json({ ok: true, started: true, session_id: slot.sessionId }, 202);
+          } catch (err) {
+            coordinator.release(slot.controller);
+            throw err;
+          }
         }
 
         if (req.method === "POST" && pathname === "/sessions/bootstrap") {
@@ -190,6 +207,22 @@ export function startControlServer(params: {
             });
 
           return json({ ok: true, started: true, session_id: slot.sessionId }, 202);
+        }
+
+        if (req.method === "POST" && pathname === "/sessions/pause") {
+          if (!coordinator.isBusy()) {
+            return json({ ok: false, error: "No active session to pause." }, 409);
+          }
+          const paused = coordinator.pause();
+          return json({ ok: true, paused });
+        }
+
+        if (req.method === "POST" && pathname === "/sessions/resume") {
+          if (!coordinator.isBusy()) {
+            return json({ ok: false, error: "No active session to resume." }, 409);
+          }
+          const resumed = coordinator.resume();
+          return json({ ok: true, paused: false, resumed });
         }
 
         if (req.method === "POST" && pathname === "/sessions/abort") {

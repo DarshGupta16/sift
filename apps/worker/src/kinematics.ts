@@ -132,9 +132,11 @@ export async function smoothWheelScroll(
       emitted += stepDelta;
     }
 
-    const frameMs = Math.max(8, Math.round(baseFrameMs * (1 + (rng() * 2 - 1) * 0.15)));
-    const ok = await sleepMs(frameMs, signal);
-    if (!ok) return false;
+    if (i < steps) {
+      const frameMs = Math.max(8, Math.round(baseFrameMs * (1 + (rng() * 2 - 1) * 0.15)));
+      const ok = await sleepMs(frameMs, signal);
+      if (!ok) return false;
+    }
   }
 
   return true;
@@ -147,12 +149,13 @@ export async function humanScrollDown(
   page: Page,
   config: KinematicsConfig,
   signal?: AbortSignal,
+  rng: RngFn = Math.random,
 ): Promise<boolean> {
   if (signal?.aborted) return false;
-  const deltaY = scrollStepPx(config);
-  const ok = await smoothWheelScroll(page, deltaY, signal);
+  const deltaY = scrollStepPx(config, rng);
+  const ok = await smoothWheelScroll(page, deltaY, signal, rng);
   if (!ok) return false;
-  return sleepMs(microScrollIntervalMs(config), signal);
+  return sleepMs(microScrollIntervalMs(config, rng), signal);
 }
 
 /**
@@ -164,11 +167,12 @@ export async function readWithMicroScrolls(
   totalMs: number,
   config: KinematicsConfig,
   signal?: AbortSignal,
+  rng: RngFn = Math.random,
 ): Promise<boolean> {
   let remaining = totalMs;
   while (remaining > 0) {
     if (signal?.aborted) return false;
-    const readPauseMs = Math.round(randomBetween(1400, 3200, Math.random));
+    const readPauseMs = Math.round(randomBetween(1400, 3200, rng));
     const chunk = Math.min(remaining, readPauseMs);
     const ok = await sleepMs(chunk, signal);
     if (!ok) return false;
@@ -176,8 +180,9 @@ export async function readWithMicroScrolls(
     if (remaining > 800) {
       const microOk = await smoothWheelScroll(
         page,
-        Math.round(scrollStepPx(config) * 0.55),
+        Math.round(scrollStepPx(config, rng) * 0.55),
         signal,
+        rng,
       );
       if (!microOk) return false;
     }

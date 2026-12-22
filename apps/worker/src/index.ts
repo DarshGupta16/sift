@@ -24,7 +24,9 @@ async function connectPocketBase(pbUrl: string, email: string, password: string)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       console.warn(`[worker] PocketBase connect attempt ${attempt}/${maxAttempts}: ${message}`);
-      await new Promise((r) => setTimeout(r, 2000));
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 2000));
+      }
     }
   }
   throw new Error(`Failed to connect to PocketBase at ${pbUrl} after ${maxAttempts} attempts.`);
@@ -70,21 +72,22 @@ async function main() {
       try {
         // @arch-flow-step [AWAIT] Executes bounded harvest session for the due circadian window and binds session ID to coordinator.
         console.log(`[scheduler] starting scheduled window "${win.label}" (${win.id})`);
-        await runHarvestSession(repo, browser, {
+        const session = await runHarvestSession(repo, browser, {
           windowLabel: win.id,
           signal: slot.controller.signal,
+          waitIfPaused: () => coordinator.waitIfPaused(slot.controller),
           onSessionCreated: (id) => {
             sessionCreated = true;
             coordinator.setSessionId(slot.controller, id);
           },
         });
-        return true;
+        return session.status === "completed";
       } catch (err) {
         if (!sessionCreated) {
           throw err;
         }
         console.error(`[scheduler] scheduled window "${win.id}" error:`, err);
-        return true;
+        return false;
       } finally {
         // @arch-flow-step [LOCK] Releases coordinator lock after scheduled harvest completes or fails.
         coordinator.release(slot.controller);
@@ -120,12 +123,19 @@ async function main() {
   }, 45_000);
 
   // @arch-flow-step Registers SIGTERM/SIGINT shutdown handler to stop scheduler, clear timers, abort active session, and close Chromium.
+  let shuttingDown = false;
   const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log("[worker] shutting down...");
     stopScheduler();
     clearInterval(retryTimer);
     clearInterval(articleTimer);
     control.abortActiveSession();
+    const waitDeadline = Date.now() + 10_000;
+    while (coordinator.isBusy() && Date.now() < waitDeadline) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
     control.stop();
     await browser.close();
     process.exit(0);

@@ -4,9 +4,9 @@ import { getRepo } from "$lib/server/repo";
 import type { RequestHandler } from "./$types";
 
 const saveProfileSchema = z.object({
-  human_summary: z.string().min(1),
-  telegraphic_instructions: z.string().min(1),
-  audit_diff_note: z.string().optional(),
+  human_summary: z.string().trim().min(1),
+  telegraphic_instructions: z.string().trim().min(1),
+  audit_diff_note: z.string().trim().optional(),
 });
 
 export const GET: RequestHandler = async () => {

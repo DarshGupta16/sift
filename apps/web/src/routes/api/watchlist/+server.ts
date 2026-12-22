@@ -6,7 +6,7 @@ import { getRepo } from "$lib/server/repo";
 import type { RequestHandler } from "./$types";
 
 const createRuleSchema = z.object({
-  user_intent: z.string().min(4),
+  user_intent: z.string().trim().min(4),
   threshold: z.number().min(0.1).max(0.99).default(0.7),
   require_upcoming: z.boolean().default(true),
   enabled: z.boolean().default(true),

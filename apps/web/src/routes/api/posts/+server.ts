@@ -7,11 +7,12 @@ export const GET: RequestHandler = async ({ url }) => {
   const minRelParam = url.searchParams.get("min_relevance");
   const limitParam = url.searchParams.get("limit");
   const pinnedParam = url.searchParams.get("pinned");
+  const sessionIdParam = url.searchParams.get("session_id")?.trim() || undefined;
 
   let minRelevance: number | undefined;
   if (minRelParam !== null) {
     const parsedMin = Number(minRelParam);
-    if (!Number.isFinite(parsedMin)) {
+    if (!Number.isFinite(parsedMin) || parsedMin < 0 || parsedMin > 1) {
       return json({ error: "Invalid min_relevance query parameter" }, { status: 400 });
     }
     minRelevance = parsedMin;
@@ -20,16 +21,25 @@ export const GET: RequestHandler = async ({ url }) => {
   let limit = 60;
   if (limitParam !== null) {
     const parsedLimit = Number(limitParam);
-    if (!Number.isFinite(parsedLimit)) {
+    if (!Number.isFinite(parsedLimit) || parsedLimit < 1) {
       return json({ error: "Invalid limit query parameter" }, { status: 400 });
     }
-    limit = Math.min(200, Math.max(1, Math.trunc(parsedLimit)));
+    limit = Math.min(200, Math.trunc(parsedLimit));
+  }
+
+  let pinned: boolean | undefined;
+  if (pinnedParam !== null) {
+    if (pinnedParam !== "true" && pinnedParam !== "false") {
+      return json({ error: "Invalid pinned query parameter" }, { status: 400 });
+    }
+    pinned = pinnedParam === "true";
   }
 
   const posts = await repo.listPosts({
     min_relevance: minRelevance,
     limit,
-    pinned: pinnedParam === "true" ? true : pinnedParam === "false" ? false : undefined,
+    pinned,
+    session_id: sessionIdParam,
   });
 
   return json({ posts });

@@ -2,7 +2,8 @@ import type { SiftRepository } from "@sift/core";
 import { resolveRuntimeClients } from "../credentials";
 
 export const MAX_SCORER_RETRIES = 5;
-const TRANSIENT_OUTAGE_PATTERN = /\b(?:429|5\d{2})\b/;
+const TRANSIENT_OUTAGE_PATTERN =
+  /\b(?:HTTP\s*|status\s*[:=]?\s*)(?:429|5\d{2})\b|\b(?:rate.?limit|too many requests|service unavailable|bad gateway|gateway timeout)\b/i;
 const attemptCounts = new Map<string, number>();
 
 export function resetScorerRetryAttempts(): void {
@@ -32,6 +33,12 @@ export async function runScorerRetryJob(
 ): Promise<{ scored: number; failed: number; markedFailed: number }> {
   // @arch-flow-step [AWAIT] Fetches unscored post backlog, Jev client, active taste profile, and enabled Watchlist rules.
   const pending = await repo.listPosts({ score_status: "unscored", limit: batchSize });
+  const pendingIds = new Set(pending.map((p) => p.id));
+  for (const id of attemptCounts.keys()) {
+    if (!pendingIds.has(id)) {
+      attemptCounts.delete(id);
+    }
+  }
   if (pending.length === 0) {
     return { scored: 0, failed: 0, markedFailed: 0 };
   }

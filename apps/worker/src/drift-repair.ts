@@ -34,13 +34,33 @@ export async function attemptDriftRepair(params: {
   sessionId: string | null;
   repo: SiftRepository;
   llmRepairFn: LlmRepairFn;
+  isClosed?: () => boolean;
 }): Promise<DriftRepairOutcome> {
-  const { endpoint, payload, currentMapping, sessionId, repo, llmRepairFn } = params;
+  const { endpoint, payload, currentMapping, sessionId, repo, llmRepairFn, isClosed } = params;
   const redactedSample = redactPayloadSample(payload);
   const errors: string[] = [];
 
+  if (isClosed?.()) {
+    return {
+      repaired: false,
+      attemptsUsed: 0,
+      promotedMapping: null,
+      useDomFallback: false,
+      errors,
+    };
+  }
+
   if (sessionId) {
     const session = await repo.getSession(sessionId);
+    if (isClosed?.()) {
+      return {
+        repaired: false,
+        attemptsUsed: 0,
+        promotedMapping: null,
+        useDomFallback: false,
+        errors,
+      };
+    }
     if (session) {
       await repo.updateSession(sessionId, {
         schema_drift_events: session.schema_drift_events + 1,
@@ -50,6 +70,15 @@ export async function attemptDriftRepair(params: {
 
   let latestMapping = currentMapping;
   for (let attempt = 1; attempt <= MAX_DRIFT_REPAIR_ATTEMPTS; attempt++) {
+    if (isClosed?.()) {
+      return {
+        repaired: false,
+        attemptsUsed: attempt - 1,
+        promotedMapping: null,
+        useDomFallback: false,
+        errors,
+      };
+    }
     let candidate: ParserMappingJson;
     try {
       candidate = await llmRepairFn({
@@ -65,6 +94,15 @@ export async function attemptDriftRepair(params: {
 
     const validation = validateMappingAgainstSample(payload, candidate);
     if (validation.valid) {
+      if (isClosed?.()) {
+        return {
+          repaired: false,
+          attemptsUsed: attempt,
+          promotedMapping: null,
+          useDomFallback: false,
+          errors,
+        };
+      }
       await repo.promoteParserMapping({
         target_endpoint: endpoint,
         mapping_json: candidate,
@@ -84,7 +122,7 @@ export async function attemptDriftRepair(params: {
     latestMapping = candidate;
   }
 
-  if (sessionId) {
+  if (sessionId && !isClosed?.()) {
     await repo.updateSession(sessionId, { drift_alert: true });
   }
 

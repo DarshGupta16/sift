@@ -40,11 +40,16 @@ let busy = $state(false);
 let bootstrapRunning = $state(false);
 let statusMsg = $state("");
 let errorMsg = $state("");
-let bootstrapPollTimer: ReturnType<typeof setInterval> | null = null;
+let bootstrapPollTimer: ReturnType<typeof setTimeout> | null = null;
+let pollToken = 0;
+let destroyed = false;
+let stepAbortController: AbortController | null = null;
+const MAX_POLL_ATTEMPTS = 240;
 
 function stopBootstrapPolling() {
+  pollToken += 1;
   if (bootstrapPollTimer) {
-    clearInterval(bootstrapPollTimer);
+    clearTimeout(bootstrapPollTimer);
     bootstrapPollTimer = null;
   }
 }
@@ -69,41 +74,62 @@ async function refreshProfileFromServer(): Promise<boolean> {
 
 function startBootstrapPolling() {
   stopBootstrapPolling();
+  const token = pollToken;
+  let attempts = 0;
   bootstrapRunning = true;
-  bootstrapPollTimer = setInterval(async () => {
+
+  const tick = async () => {
+    if (destroyed || token !== pollToken) return;
+    attempts += 1;
+    if (attempts > MAX_POLL_ATTEMPTS) {
+      stopBootstrapPolling();
+      bootstrapRunning = false;
+      errorMsg = "Bootstrap polling timed out. Check the Browser tab or retry.";
+      return;
+    }
+
     try {
       const healthRes = await fetch("/api/health");
+      if (destroyed || token !== pollToken) return;
       const health = (await healthRes.json().catch(() => null)) as {
         worker?: { running_session_id?: string | null };
       } | null;
-      if (!health) return;
-      if (health.worker?.running_session_id) {
+      if (health?.worker?.running_session_id) {
         bootstrapRunning = true;
+      } else if (health) {
+        stopBootstrapPolling();
+        bootstrapRunning = false;
+        const loaded = await refreshProfileFromServer();
+        await invalidateAll();
+        if (loaded) {
+          statusMsg =
+            "Bootstrap scrape finished. Review your draft profile below, edit if needed, and confirm.";
+        } else {
+          errorMsg =
+            "Bootstrap finished without generating a profile draft. Try the manual fallback below.";
+        }
         return;
-      }
-      stopBootstrapPolling();
-      bootstrapRunning = false;
-      const loaded = await refreshProfileFromServer();
-      await invalidateAll();
-      if (loaded) {
-        statusMsg =
-          "Bootstrap scrape finished. Review your draft profile below, edit if needed, and confirm.";
-      } else {
-        errorMsg =
-          "Bootstrap finished without generating a profile draft. Try the manual fallback below.";
       }
     } catch {
       // Keep polling on transient network blips.
     }
-  }, 2500);
+
+    if (!destroyed && token === pollToken) {
+      bootstrapPollTimer = setTimeout(() => void tick(), 2500);
+    }
+  };
+
+  bootstrapPollTimer = setTimeout(() => void tick(), 2500);
 }
 
 onDestroy(() => {
+  destroyed = true;
   stopBootstrapPolling();
+  stepAbortController?.abort();
 });
 
 $effect(() => {
-  if (initialized) return;
+  if (initialized || !data.settings) return;
   initialized = true;
   step = parseStep(data.settings.onboarding_step);
   timezone = data.settings.timezone || "UTC";
@@ -117,7 +143,7 @@ $effect(() => {
 });
 
 onMount(() => {
-  if (!data.settings.timezone || data.settings.timezone === "UTC") {
+  if (!data.settings?.timezone || data.settings.timezone === "UTC") {
     try {
       const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (detected) timezone = detected;
@@ -132,16 +158,21 @@ async function goToStep(next: StepId) {
   step = next;
   statusMsg = "";
   errorMsg = "";
+  stepAbortController?.abort();
+  const controller = new AbortController();
+  stepAbortController = controller;
   try {
     const res = await fetch("/api/onboarding/step", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ step: next }),
+      signal: controller.signal,
     });
-    if (!res.ok) {
+    if (!res.ok && !controller.signal.aborted) {
       errorMsg = "Could not persist onboarding progress.";
     }
   } catch (err) {
+    if (controller.signal.aborted) return;
     errorMsg = err instanceof Error ? err.message : "Could not persist onboarding progress.";
   }
 }
@@ -247,21 +278,27 @@ async function confirmProfile() {
   busy = true;
   errorMsg = "";
   try {
-    const res = await fetch("/api/profile", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        human_summary: humanSummary,
-        telegraphic_instructions: scoutInstructions,
-        audit_diff_note: "Confirmed during onboarding",
-      }),
-    });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      errorMsg = body.error || "Both summary and scout instructions are required.";
-      return;
+    const unchanged =
+      data.activeProfile &&
+      humanSummary === data.activeProfile.human_summary &&
+      scoutInstructions === data.activeProfile.telegraphic_instructions;
+    if (!unchanged) {
+      const res = await fetch("/api/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          human_summary: humanSummary,
+          telegraphic_instructions: scoutInstructions,
+          audit_diff_note: "Confirmed during onboarding",
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        errorMsg = body.error || "Both summary and scout instructions are required.";
+        return;
+      }
+      await invalidateAll();
     }
-    await invalidateAll();
     await goToStep("watchlist");
   } catch (err) {
     errorMsg = err instanceof Error ? err.message : "Failed to save profile.";

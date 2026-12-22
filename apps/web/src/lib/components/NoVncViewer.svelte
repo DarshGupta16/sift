@@ -12,15 +12,19 @@ let container = $state<HTMLDivElement | null>(null);
 let status = $state<"connecting" | "connected" | "disconnected" | "error">("connecting");
 let errorMsg = $state("");
 let rfb: { viewOnly: boolean; scaleViewport: boolean; disconnect: () => void } | null = null;
+let destroyed = false;
+let connectToken = 0;
 
 async function connect() {
-  if (!container) return;
+  if (!container || destroyed) return;
+  const token = ++connectToken;
   disconnect();
   status = "connecting";
   errorMsg = "";
 
   try {
     const mod = await import("@novnc/novnc");
+    if (destroyed || token !== connectToken || !container) return;
     const RFB = mod.default;
     const protocol = window.location.protocol === "https:" ? "wss" : "ws";
     const wsUrl = `${protocol}://${window.location.host}/api/novnc/ws`;
@@ -33,9 +37,11 @@ async function connect() {
     instance.resizeSession = false;
 
     instance.addEventListener("connect", () => {
+      if (destroyed || token !== connectToken) return;
       status = "connected";
     });
     instance.addEventListener("disconnect", (e: Event) => {
+      if (destroyed || token !== connectToken) return;
       const detail = (e as CustomEvent<{ clean?: boolean }>).detail;
       status = detail?.clean ? "disconnected" : "error";
       if (!detail?.clean && !errorMsg) {
@@ -45,6 +51,7 @@ async function connect() {
 
     rfb = instance;
   } catch (err) {
+    if (destroyed || token !== connectToken) return;
     status = "error";
     errorMsg = err instanceof Error ? err.message : "Failed to initialize noVNC viewer.";
   }
@@ -72,6 +79,8 @@ onMount(() => {
 });
 
 onDestroy(() => {
+  destroyed = true;
+  connectToken += 1;
   disconnect();
 });
 </script>

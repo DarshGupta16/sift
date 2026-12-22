@@ -1,5 +1,5 @@
 import { json } from "@sveltejs/kit";
-import { workerClient } from "$lib/server/worker-client";
+import { WorkerHttpError, workerClient } from "$lib/server/worker-client";
 import type { RequestHandler } from "./$types";
 
 export const POST: RequestHandler = async () => {
@@ -7,9 +7,10 @@ export const POST: RequestHandler = async () => {
     const result = await workerClient.abortSession();
     return json(result);
   } catch (err) {
+    const status = err instanceof WorkerHttpError ? err.status : 502;
     return json(
       { ok: false, error: err instanceof Error ? err.message : "Failed to abort session" },
-      { status: 502 },
+      { status },
     );
   }
 };

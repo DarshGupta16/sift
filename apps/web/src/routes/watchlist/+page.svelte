@@ -21,11 +21,13 @@ async function toggleRule(id: string, enabled: boolean) {
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       ruleError = body.error || "Failed to update watchlist rule.";
+      await invalidateAll();
       return;
     }
     await invalidateAll();
   } catch (err) {
     ruleError = err instanceof Error ? err.message : "Network error.";
+    await invalidateAll();
   } finally {
     busyRuleIds = { ...busyRuleIds, [id]: false };
   }

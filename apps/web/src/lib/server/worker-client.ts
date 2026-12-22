@@ -20,6 +20,8 @@ export interface WorkerStatus {
   browser_ready?: boolean;
   novnc_ready?: boolean;
   view_only?: boolean;
+  session_running?: boolean;
+  session_paused?: boolean;
   running_session_id?: string | null;
   error?: string;
 }
@@ -27,6 +29,9 @@ export interface WorkerStatus {
 export interface WorkerActionResponse {
   ok: boolean;
   started?: boolean;
+  paused?: boolean;
+  resumed?: boolean;
+  aborted?: boolean;
   session_id?: string | null;
   authenticated?: boolean;
   reason?: string;
@@ -39,12 +44,12 @@ async function callWorker<T>(
   timeoutMs = 15000,
 ): Promise<T> {
   const controlToken = process.env.WORKER_CONTROL_TOKEN?.trim();
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(options.headers as Record<string, string> | undefined),
-  };
+  const headers = new Headers(options.headers);
+  if (!headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
   if (controlToken) {
-    headers.Authorization = `Bearer ${controlToken}`;
+    headers.set("Authorization", `Bearer ${controlToken}`);
   }
 
   let response: Response;
@@ -77,13 +82,16 @@ export const workerClient = {
         view_only?: boolean;
         novnc_ready?: boolean;
         session_running?: boolean;
+        session_paused?: boolean;
         running_session_id?: string | null;
       }>("/health", { method: "GET" }, 4000);
       return {
         ok: Boolean(data.ok),
         browser_ready: Boolean(data.browser_open),
         view_only: Boolean(data.view_only),
-        novnc_ready: Boolean(data.novnc_ready ?? data.ok),
+        novnc_ready: Boolean(data.novnc_ready),
+        session_running: Boolean(data.session_running),
+        session_paused: Boolean(data.session_paused),
         running_session_id: data.running_session_id ?? null,
       };
     } catch (err) {
@@ -117,6 +125,14 @@ export const workerClient = {
 
   async runBootstrap(): Promise<WorkerActionResponse> {
     return callWorker<WorkerActionResponse>("/sessions/bootstrap", { method: "POST" });
+  },
+
+  async pauseSession(): Promise<WorkerActionResponse> {
+    return callWorker<WorkerActionResponse>("/sessions/pause", { method: "POST" });
+  },
+
+  async resumeSession(): Promise<WorkerActionResponse> {
+    return callWorker<WorkerActionResponse>("/sessions/resume", { method: "POST" });
   },
 
   async abortSession(): Promise<WorkerActionResponse> {

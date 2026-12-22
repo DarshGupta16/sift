@@ -211,19 +211,24 @@ export class LlmClient {
         const parsedJson: unknown = JSON.parse(jsonText);
         const validated = options.schema.parse(parsedJson);
 
-        if (options.checkCnlField && attempt === 0) {
+        if (options.checkCnlField) {
           const cnlText = options.checkCnlField(validated);
           if (cnlText) {
             const cnl = checkCnlViolations(cnlText);
             if (!cnl.valid) {
-              messages.push(
-                { role: "assistant", content: response.content },
-                {
-                  role: "user",
-                  content: `Rewrite your JSON to remove E-Prime "to be" verbs (${cnl.violations.join(", ")}) from the instructions. Keep active voice and return strict JSON only.`,
-                },
+              if (attempt === 0) {
+                messages.push(
+                  { role: "assistant", content: response.content },
+                  {
+                    role: "user",
+                    content: `Rewrite your JSON to remove E-Prime "to be" verbs (${cnl.violations.join(", ")}) from the instructions. Keep active voice and return strict JSON only.`,
+                  },
+                );
+                continue;
+              }
+              throw new Error(
+                `LLM output still violated E-Prime CNL after retry: ${cnl.violations.join(", ")}`,
               );
-              continue;
             }
           }
         }

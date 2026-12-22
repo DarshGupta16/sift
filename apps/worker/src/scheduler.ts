@@ -5,10 +5,21 @@ import {
   type SiftRepository,
 } from "@sift/core";
 
+const HHMM_PATTERN = /^\d{2}:\d{2}$/;
+const dateTimeFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
 function parseTimeToMinutes(hhmm: string): number {
+  if (!HHMM_PATTERN.test(hhmm)) {
+    console.warn(`[scheduler] invalid HH:MM time value "${hhmm}", defaulting to 00:00`);
+    return 0;
+  }
   const [hStr, mStr] = hhmm.split(":");
   const h = Number.parseInt(hStr ?? "0", 10);
   const m = Number.parseInt(mStr ?? "0", 10);
+  if (h < 0 || h > 23 || m < 0 || m > 59) {
+    console.warn(`[scheduler] out-of-range HH:MM time value "${hhmm}", defaulting to 00:00`);
+    return 0;
+  }
   return h * 60 + m;
 }
 
@@ -33,22 +44,30 @@ export function getLocalClock(
   timezone: string,
 ): { localDate: string; minuteOfDay: number } {
   try {
-    const formatter = new Intl.DateTimeFormat("en-CA", {
-      timeZone: timezone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
+    let formatter = dateTimeFormatterCache.get(timezone);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat("en-CA", {
+        timeZone: timezone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      });
+      dateTimeFormatterCache.set(timezone, formatter);
+    }
     const parts = formatter.formatToParts(now);
     const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
     const localDate = getLocalDateString(now, timezone);
     const hour = Number.parseInt(get("hour"), 10) % 24;
     const minute = Number.parseInt(get("minute"), 10);
     return { localDate, minuteOfDay: hour * 60 + minute };
-  } catch {
+  } catch (err) {
+    console.warn(
+      `[scheduler] invalid timezone "${timezone}", falling back to UTC:`,
+      err instanceof Error ? err.message : String(err),
+    );
     return {
       localDate: now.toISOString().slice(0, 10),
       minuteOfDay: now.getUTCHours() * 60 + now.getUTCMinutes(),
@@ -152,16 +171,16 @@ export function startSchedulerLoop(
       const now = new Date();
       const { localDate, minuteOfDay } = getLocalClock(now, settings.timezone);
 
-      // Nightly audit + prune at 03:30 local time
-      if (minuteOfDay >= 210 && lastMaintenanceDate !== localDate) {
-        lastMaintenanceDate = localDate;
-        await callbacks.onNightlyMaintenance();
-      }
-
       if (callbacks.isBusy?.()) return;
 
       const activeSession = await repo.getRunningSession();
       if (activeSession) return;
+
+      // Nightly audit + prune at 03:30 local time
+      if (minuteOfDay >= 210 && lastMaintenanceDate !== localDate) {
+        await callbacks.onNightlyMaintenance();
+        lastMaintenanceDate = localDate;
+      }
 
       const due = findDueWindow({
         settings,

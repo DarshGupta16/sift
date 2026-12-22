@@ -12,6 +12,30 @@ export interface SseEventMessage {
   action: string;
   id?: string;
   timestamp: string;
+  record?: Record<string, unknown>;
+}
+
+const SECRET_SETTINGS_FIELDS = new Set([
+  "typesafe_api_key_enc",
+  "llm_api_key_enc",
+  "llm_audit_api_key_enc",
+]);
+
+function sanitizeRecord(
+  collection: string,
+  record: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!record) return undefined;
+  if (collection !== COLLECTIONS.settings) {
+    return record;
+  }
+  const safe: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (!SECRET_SETTINGS_FIELDS.has(key)) {
+      safe[key] = value;
+    }
+  }
+  return safe;
 }
 
 type Listener = (msg: SseEventMessage) => void;
@@ -20,6 +44,7 @@ const listeners = new Set<Listener>();
 let subscribed = false;
 let subscribingPromise: Promise<void> | null = null;
 let disconnectHookInstalled = false;
+let generation = 0;
 
 const WATCHED_COLLECTIONS = [
   COLLECTIONS.sessions,
@@ -33,7 +58,25 @@ const WATCHED_COLLECTIONS = [
 
 function broadcast(msg: SseEventMessage): void {
   for (const listener of listeners) {
-    listener(msg);
+    try {
+      listener(msg);
+    } catch (err) {
+      console.warn("[sift-events] listener callback failed:", err);
+    }
+  }
+}
+
+async function unsubscribeAll(): Promise<void> {
+  generation += 1;
+  subscribed = false;
+  subscribingPromise = null;
+  try {
+    const pb = await getPocketBaseClient();
+    await Promise.allSettled(
+      WATCHED_COLLECTIONS.map((collection) => pb.collection(collection).unsubscribe("*")),
+    );
+  } catch (err) {
+    console.warn("[sift-events] failed to unsubscribe PocketBase topics:", err);
   }
 }
 
@@ -41,6 +84,7 @@ async function ensureRealtimeSubscribed(): Promise<void> {
   if (subscribed) return;
   if (subscribingPromise) return subscribingPromise;
 
+  const currentGen = ++generation;
   subscribingPromise = (async () => {
     try {
       const pb = await getPocketBaseClient();
@@ -53,22 +97,40 @@ async function ensureRealtimeSubscribed(): Promise<void> {
           origOnDisconnect?.(activeSubscriptions);
         };
       }
+      // Unsubscribe existing topics before re-subscribing to prevent duplicate callbacks.
+      await Promise.allSettled(
+        WATCHED_COLLECTIONS.map((collection) => pb.collection(collection).unsubscribe("*")),
+      );
+      if (currentGen !== generation || listeners.size === 0) {
+        return;
+      }
       for (const collection of WATCHED_COLLECTIONS) {
         await pb.collection(collection).subscribe("*", (e) => {
+          if (currentGen !== generation) return;
+          const rawRecord =
+            e.record && typeof e.record === "object"
+              ? (e.record as unknown as Record<string, unknown>)
+              : undefined;
           broadcast({
             collection,
             action: e.action,
             id: e.record?.id,
             timestamp: new Date().toISOString(),
+            record: sanitizeRecord(collection, rawRecord),
           });
         });
       }
-      subscribed = true;
-    } catch {
+      if (currentGen === generation) {
+        subscribed = true;
+      }
+    } catch (err) {
+      console.warn("[sift-events] realtime subscription failed:", err);
       // Realtime subscription retries lazily on next SSE client connect.
       subscribed = false;
     } finally {
-      subscribingPromise = null;
+      if (currentGen === generation) {
+        subscribingPromise = null;
+      }
     }
   })();
 
@@ -80,5 +142,8 @@ export async function addSseListener(listener: Listener): Promise<() => void> {
   await ensureRealtimeSubscribed();
   return () => {
     listeners.delete(listener);
+    if (listeners.size === 0) {
+      void unsubscribeAll();
+    }
   };
 }

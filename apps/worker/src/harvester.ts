@@ -33,6 +33,7 @@ export interface HarvestOptions {
   feedModeOverride?: FeedMode;
   postCapOverride?: number;
   signal?: AbortSignal;
+  waitIfPaused?: () => Promise<boolean>;
   onSessionCreated?: (sessionId: string) => void;
 }
 
@@ -125,6 +126,28 @@ export async function runHarvestSession(
     return session;
   };
 
+  // @arch-flow-step [AWAIT] Persists live harvested/scored counters so PocketBase realtime listeners update immediately.
+  const syncSessionProgress = async () => {
+    try {
+      session = await repo.updateSession(session.id, {
+        posts_harvested: postsHarvested,
+        posts_scored: postsScored,
+      });
+    } catch (err) {
+      console.warn(
+        `[harvester] failed to sync session progress: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  };
+
+  const checkpoint = async (): Promise<boolean> => {
+    if (options.signal?.aborted) return false;
+    if (options.waitIfPaused) {
+      return options.waitIfPaused();
+    }
+    return true;
+  };
+
   try {
     const page = await browser.ensurePage();
     pageRef = page;
@@ -154,6 +177,9 @@ export async function runHarvestSession(
       if (postsHarvested >= postCap || Date.now() >= deadlineMs || options.signal?.aborted) {
         break;
       }
+      if (!(await checkpoint())) {
+        return await markAborted();
+      }
 
       if (pass === "following") {
         const followingTab = page.locator('[role="tab"]:has-text("Following")').first();
@@ -169,7 +195,7 @@ export async function runHarvestSession(
 
       let idleScrolls = 0;
       while (postsHarvested < postCap && Date.now() < deadlineMs) {
-        if (options.signal?.aborted) {
+        if (!(await checkpoint())) {
           return await markAborted();
         }
 
@@ -249,6 +275,11 @@ export async function runHarvestSession(
 
         await repo.markSeen(tweet.source, tweet.external_id);
         postsHarvested += 1;
+        await syncSessionProgress();
+
+        if (!(await checkpoint())) {
+          return await markAborted();
+        }
 
         let relevance = 0;
         let isThreadProb = 0;
@@ -286,6 +317,7 @@ export async function runHarvestSession(
               watchlist_matches: score.watchlist_matches,
             });
             postsScored += 1;
+            await syncSessionProgress();
           } catch (err) {
             console.warn(
               `[harvester] Jev scoring failed for ${tweet.external_id}: ${err instanceof Error ? err.message : String(err)}`,
@@ -370,7 +402,7 @@ export async function runHarvestSession(
           await repo.updatePost(post.id, { article_status: "pending" });
         }
 
-        if (options.signal?.aborted) {
+        if (!(await checkpoint())) {
           return await markAborted();
         }
 
@@ -381,6 +413,10 @@ export async function runHarvestSession(
           await readWithMicroScrolls(page, dwellMs, settings.kinematics_config, options.signal);
         } else {
           await sleepMs(lowAlignDwellMs(settings.kinematics_config), options.signal);
+        }
+
+        if (!(await checkpoint())) {
+          return await markAborted();
         }
 
         await humanScrollDown(page, settings.kinematics_config, options.signal);

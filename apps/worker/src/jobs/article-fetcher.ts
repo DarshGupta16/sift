@@ -21,31 +21,41 @@ export async function runArticleFetcherJob(
   let failed = 0;
 
   for (const post of pending) {
-    const candidates = post.external_urls
-      .filter((url) => url && !isXDomain(url))
-      .slice(0, MAX_EXTERNAL_URLS_PER_POST);
+    try {
+      const candidates = post.external_urls
+        .filter((url) => url && !isXDomain(url))
+        .slice(0, MAX_EXTERNAL_URLS_PER_POST);
 
-    if (candidates.length === 0) {
-      await repo.updatePost(post.id, { article_status: "none" });
-      continue;
-    }
-
-    let extractedText: string | null = null;
-    for (const candidateUrl of candidates) {
-      const result = await fetchAndExtractArticle(candidateUrl);
-      if (result?.text) {
-        extractedText = result.text;
-        break;
+      if (candidates.length === 0) {
+        await repo.updatePost(post.id, { article_status: "none" });
+        continue;
       }
-    }
 
-    if (extractedText) {
-      await repo.updatePost(post.id, {
-        article_status: "ok",
-        article_text: extractedText,
-      });
-      ok += 1;
-    } else {
+      let extractedText: string | null = null;
+      for (const candidateUrl of candidates) {
+        const result = await fetchAndExtractArticle(candidateUrl);
+        if (result?.text) {
+          extractedText = result.text;
+          break;
+        }
+      }
+
+      if (extractedText) {
+        await repo.updatePost(post.id, {
+          article_status: "ok",
+          article_text: extractedText,
+        });
+        ok += 1;
+      } else {
+        await repo.updatePost(post.id, {
+          article_status: "failed",
+        });
+        failed += 1;
+      }
+    } catch (err) {
+      console.warn(
+        `[article-fetcher] error fetching article for post ${post.id}: ${err instanceof Error ? err.message : String(err)}`,
+      );
       await repo.updatePost(post.id, {
         article_status: "failed",
       });

@@ -94,7 +94,7 @@ async function saveAndTest(e: SubmitEvent) {
       }),
     });
 
-    const saveData = (await saveRes.json()) as { ok?: boolean; error?: string };
+    const saveData = (await saveRes.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!saveRes.ok) {
       errorMsg = saveData.error || "Failed to save credentials.";
       return;
@@ -108,7 +108,7 @@ async function saveAndTest(e: SubmitEvent) {
     const testRes = await fetch("/api/onboarding/test-connections", {
       method: "POST",
     });
-    const testData = (await testRes.json()) as {
+    const testData = (await testRes.json().catch(() => ({}))) as {
       jev?: TestResult;
       llm_strong?: TestResult;
       llm_audit?: TestResult;

@@ -52,9 +52,15 @@ export const POST: RequestHandler = async ({ request }) => {
     is_breaking_news: existing?.is_breaking_news ?? 0,
     is_actionable_upcoming: existing?.is_actionable_upcoming ?? 0,
     watchlist_matches: existing?.watchlist_matches ?? [],
-    pinned: input.pinned ?? existing?.pinned ?? false,
-    feedback: input.feedback ?? existing?.feedback ?? "none",
-    user_note: input.user_note ?? existing?.user_note ?? null,
+    pinned: input.pinned === true ? true : (existing?.pinned ?? input.pinned ?? false),
+    feedback:
+      input.feedback && input.feedback !== "none"
+        ? input.feedback
+        : (existing?.feedback ?? input.feedback ?? "none"),
+    user_note:
+      input.user_note !== undefined && input.user_note !== null && input.user_note !== ""
+        ? input.user_note
+        : (existing?.user_note ?? input.user_note ?? null),
     feedback_audited: existing?.feedback_audited ?? false,
   });
 

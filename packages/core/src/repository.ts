@@ -34,6 +34,20 @@ function isNotFoundError(err: unknown): boolean {
   );
 }
 
+function isUniqueConstraintError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const status = (err as { status?: number }).status;
+  if (status !== 400) return false;
+  const message = String((err as { message?: unknown }).message ?? "").toLowerCase();
+  const data = JSON.stringify((err as { data?: unknown }).data ?? "").toLowerCase();
+  const combined = `${message} ${data}`;
+  return (
+    combined.includes("unique") ||
+    combined.includes("must be unique") ||
+    combined.includes("constraint")
+  );
+}
+
 /**
  * @arch-archetype repository
  * @arch-summary Implements SiftRepository over PocketBase SDK as the sole seam for PocketBase filter strings and collection reads/writes. Enforces single-writer serialization, composite deduplication, and TTL pruning invariants.
@@ -52,9 +66,18 @@ export class PocketBaseRepository implements SiftRepository {
       return record;
     } catch (err) {
       if (!isNotFoundError(err)) throw err;
-      return this.pb
-        .collection(COLLECTIONS.settings)
-        .create<SettingsRecord>(createDefaultSettings(process.env.TZ || "UTC"));
+      try {
+        return await this.pb
+          .collection(COLLECTIONS.settings)
+          .create<SettingsRecord>(createDefaultSettings(process.env.TZ || "UTC"));
+      } catch (createErr) {
+        if (!isUniqueConstraintError(createErr)) throw createErr;
+        return this.pb
+          .collection(COLLECTIONS.settings)
+          .getFirstListItem<SettingsRecord>(
+            `singleton_key = "${escapeFilterValue(SETTINGS_SINGLETON_KEY)}"`,
+          );
+      }
     }
   }
 
@@ -67,12 +90,18 @@ export class PocketBaseRepository implements SiftRepository {
 
   async upsertPost(input: Omit<PostRecord, "id"> & { id?: string }): Promise<PostRecord> {
     const existing = await this.getPostByExternalId(input.source, input.external_id);
+    const { id: _ignored, ...rest } = input;
     if (existing) {
-      const { id: _ignored, ...rest } = input;
       return this.pb.collection(COLLECTIONS.posts).update<PostRecord>(existing.id, rest);
     }
-    const { id: _ignored, ...rest } = input;
-    return this.pb.collection(COLLECTIONS.posts).create<PostRecord>(rest);
+    try {
+      return await this.pb.collection(COLLECTIONS.posts).create<PostRecord>(rest);
+    } catch (err) {
+      if (!isUniqueConstraintError(err)) throw err;
+      const retryExisting = await this.getPostByExternalId(input.source, input.external_id);
+      if (!retryExisting) throw err;
+      return this.pb.collection(COLLECTIONS.posts).update<PostRecord>(retryExisting.id, rest);
+    }
   }
 
   async getPost(id: string): Promise<PostRecord | null> {
@@ -103,7 +132,7 @@ export class PocketBaseRepository implements SiftRepository {
 
   async listPosts(filter: PostListFilter = {}): Promise<PostRecord[]> {
     const clauses: string[] = [];
-    if (filter.min_relevance !== undefined) {
+    if (filter.min_relevance !== undefined && Number.isFinite(filter.min_relevance)) {
       clauses.push(`relevance >= ${Number(filter.min_relevance)}`);
     }
     if (filter.session_id) {
@@ -140,9 +169,7 @@ export class PocketBaseRepository implements SiftRepository {
         '(feedback = "down" || (user_note != "" && user_note != null)) && feedback_audited = false',
       sort: "harvested_at",
     });
-    return result.filter(
-      (p) => p.feedback === "down" || (p.user_note !== null && p.user_note.trim().length > 0),
-    );
+    return result.filter((p) => p.feedback === "down" || Boolean(p.user_note?.trim()));
   }
 
   async markPostsFeedbackAudited(ids: string[]): Promise<void> {
@@ -185,11 +212,23 @@ export class PocketBaseRepository implements SiftRepository {
         .update<SeenItemRecord>(existing.id, { seen_at: seenAtIso });
     } catch (err) {
       if (!isNotFoundError(err)) throw err;
-      return this.pb.collection(COLLECTIONS.seenItems).create<SeenItemRecord>({
-        source,
-        external_id: externalId,
-        seen_at: seenAtIso,
-      });
+      try {
+        return await this.pb.collection(COLLECTIONS.seenItems).create<SeenItemRecord>({
+          source,
+          external_id: externalId,
+          seen_at: seenAtIso,
+        });
+      } catch (createErr) {
+        if (!isUniqueConstraintError(createErr)) throw createErr;
+        const retryExisting = await this.pb
+          .collection(COLLECTIONS.seenItems)
+          .getFirstListItem<SeenItemRecord>(
+            `source = "${escapeFilterValue(source)}" && external_id = "${escapeFilterValue(externalId)}"`,
+          );
+        return this.pb
+          .collection(COLLECTIONS.seenItems)
+          .update<SeenItemRecord>(retryExisting.id, { seen_at: seenAtIso });
+      }
     }
   }
 
@@ -286,7 +325,14 @@ export class PocketBaseRepository implements SiftRepository {
     if (existing) {
       return this.pb.collection(COLLECTIONS.briefs).update<BriefRecord>(existing.id, input);
     }
-    return this.pb.collection(COLLECTIONS.briefs).create<BriefRecord>(input);
+    try {
+      return await this.pb.collection(COLLECTIONS.briefs).create<BriefRecord>(input);
+    } catch (err) {
+      if (!isUniqueConstraintError(err)) throw err;
+      const retryExisting = await this.getBriefByDate(input.brief_date);
+      if (!retryExisting) throw err;
+      return this.pb.collection(COLLECTIONS.briefs).update<BriefRecord>(retryExisting.id, input);
+    }
   }
 
   async getRunningSession(): Promise<SessionRecord | null> {
@@ -323,7 +369,17 @@ export class PocketBaseRepository implements SiftRepository {
         throw new Error(`Single-browser lock active: session ${running.id} is already running.`);
       }
     }
-    return this.pb.collection(COLLECTIONS.sessions).create<SessionRecord>(input);
+    try {
+      return await this.pb.collection(COLLECTIONS.sessions).create<SessionRecord>(input);
+    } catch (err) {
+      if (input.status === "running" && isUniqueConstraintError(err)) {
+        const running = await this.getRunningSession();
+        throw new Error(
+          `Single-browser lock active: session ${running?.id ?? "unknown"} is already running.`,
+        );
+      }
+      throw err;
+    }
   }
 
   async updateSession(
@@ -336,7 +392,17 @@ export class PocketBaseRepository implements SiftRepository {
         throw new Error(`Single-browser lock active: session ${running.id} is already running.`);
       }
     }
-    return this.pb.collection(COLLECTIONS.sessions).update<SessionRecord>(id, patch);
+    try {
+      return await this.pb.collection(COLLECTIONS.sessions).update<SessionRecord>(id, patch);
+    } catch (err) {
+      if (patch.status === "running" && isUniqueConstraintError(err)) {
+        const running = await this.getRunningSession();
+        throw new Error(
+          `Single-browser lock active: session ${running?.id ?? "unknown"} is already running.`,
+        );
+      }
+      throw err;
+    }
   }
 
   async reconcileStaleRunningSessions(): Promise<number> {
@@ -432,13 +498,12 @@ export class PocketBaseRepository implements SiftRepository {
     const seenCutoffIso = new Date(nowMs - safeSeenTtlDays * 86_400_000).toISOString();
 
     const oldPosts = await this.pb.collection(COLLECTIONS.posts).getFullList<PostRecord>({
-      filter: `pinned = false && harvested_at < "${escapeFilterValue(postCutoffIso)}"`,
+      filter: `pinned = false && harvested_at != "" && harvested_at < "${escapeFilterValue(postCutoffIso)}"`,
     });
 
     let postsDeleted = 0;
     for (const post of oldPosts) {
-      const hasActionableFeedback =
-        post.feedback === "down" || (post.user_note !== null && post.user_note.trim().length > 0);
+      const hasActionableFeedback = post.feedback === "down" || Boolean(post.user_note?.trim());
       if (hasActionableFeedback && !post.feedback_audited) {
         continue;
       }

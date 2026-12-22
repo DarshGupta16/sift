@@ -13,12 +13,22 @@ export interface AuditJobResult {
   rationale: string;
 }
 
+let inFlightAudit: Promise<AuditJobResult> | null = null;
+
 /**
  * @arch-archetype worker
  * @arch-summary Evaluates unaudited negative/noted feedback posts through llm_audit_model before invoking llm_strong_model to patch taste_profile. Marks posts audited and skips patching when the Audit Gate returns false.
  * @arch-assumes Active taste profile and LLM credentials exist in PocketBase.
  */
-export async function runAuditJob(repo: SiftRepository): Promise<AuditJobResult> {
+export function runAuditJob(repo: SiftRepository): Promise<AuditJobResult> {
+  if (inFlightAudit) return inFlightAudit;
+  inFlightAudit = runAuditJobInner(repo).finally(() => {
+    inFlightAudit = null;
+  });
+  return inFlightAudit;
+}
+
+async function runAuditJobInner(repo: SiftRepository): Promise<AuditJobResult> {
   // @arch-flow-step [AWAIT] Loads unaudited feedback posts; exits early when none exist.
   const feedbackPosts = await repo.listUnauditedFeedbackPosts();
   if (feedbackPosts.length === 0) {

@@ -39,20 +39,61 @@ function isPrivateIpv4(ip: string): boolean {
   return a >= 224; // multicast / reserved
 }
 
-function isPrivateIpv6(ip: string): boolean {
-  const lower = ip.toLowerCase();
-  if (lower === "::" || lower === "::1") return true;
-  // IPv4-mapped IPv6 address (e.g., ::ffff:127.0.0.1)
-  if (lower.startsWith("::ffff:")) {
-    const v4 = lower.slice(7);
-    if (isIP(v4) === 4) return isPrivateIpv4(v4);
-    return true;
+function expandIpv6(ip: string): number[] | null {
+  let addr = ip.toLowerCase();
+  // Convert trailing dotted-quad IPv4 suffix (e.g., ::ffff:127.0.0.1) into two hextets.
+  const lastColon = addr.lastIndexOf(":");
+  if (lastColon >= 0 && addr.slice(lastColon + 1).includes(".")) {
+    const v4 = addr.slice(lastColon + 1);
+    if (isIP(v4) !== 4) return null;
+    const octets = v4.split(".").map(Number);
+    const high = ((octets[0] << 8) | octets[1]).toString(16);
+    const low = ((octets[2] << 8) | octets[3]).toString(16);
+    addr = `${addr.slice(0, lastColon)}:${high}:${low}`;
   }
-  const firstHextet = Number.parseInt(lower.split(":")[0] || "0", 16);
-  if (Number.isNaN(firstHextet)) return true;
-  if ((firstHextet & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
-  if ((firstHextet & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
-  if ((firstHextet & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+
+  const parts = addr.split("::");
+  if (parts.length > 2) return null;
+
+  const left = parts[0] ? parts[0].split(":") : [];
+  const right = parts.length === 2 && parts[1] ? parts[1].split(":") : [];
+  const missing = parts.length === 2 ? 8 - (left.length + right.length) : 0;
+  if (missing < 0 || (parts.length === 1 && left.length !== 8)) return null;
+
+  const full = [...left, ...Array<string>(missing).fill("0"), ...right];
+  if (full.length !== 8) return null;
+
+  const hextets: number[] = [];
+  for (const part of full) {
+    const val = Number.parseInt(part, 16);
+    if (Number.isNaN(val) || val < 0 || val > 0xffff) return null;
+    hextets.push(val);
+  }
+  return hextets;
+}
+
+function hextetsToIpv4(h6: number, h7: number): string {
+  return `${(h6 >> 8) & 0xff}.${h6 & 0xff}.${(h7 >> 8) & 0xff}.${h7 & 0xff}`;
+}
+
+function isPrivateIpv6(ip: string): boolean {
+  const h = expandIpv6(ip);
+  if (!h) return true;
+  const [h0, h1, h2, h3, h4, h5, h6, h7] = h;
+  const allFirst6Zero = h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0;
+
+  if (allFirst6Zero) return true; // ::/96 (includes ::, ::1, and IPv4-compatible)
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0xffff) {
+    return isPrivateIpv4(hextetsToIpv4(h6, h7)); // ::ffff:0:0/96
+  }
+  if (h0 === 0x0064 && h1 === 0xff9b && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) {
+    return true; // 64:ff9b::/96 NAT64
+  }
+  if ((h0 & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+  if ((h0 & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((h0 & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  if (h0 === 0x2002) return true; // 2002::/16 6to4
+  if (h0 === 0x2001 && h1 === 0x0db8) return true; // 2001:db8::/32 documentation
   return false;
 }
 
@@ -82,7 +123,10 @@ async function validateArticleUrl(
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
   if (isXDomain(parsed.toString())) return null;
 
-  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const hostname = parsed.hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
   if (!hostname) return null;
   if (
     BLOCKED_HOSTNAMES.has(hostname) ||

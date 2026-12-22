@@ -16,7 +16,7 @@ const WORKER_NOVNC_WS_URL = (process.env.WORKER_NOVNC_WS_URL || "ws://worker:608
  */
 // @arch-flow-step [SHARED STATE] Creates HTTP server wrapping SvelteKit handler and detached WebSocketServer for noVNC upgrades.
 const server = http.createServer(handler);
-const wss = new WebSocketServer({ noServer: true });
+const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
 
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
   .split(",")
@@ -39,7 +39,14 @@ function isAllowedUpgradeOrigin(req: http.IncomingMessage): boolean {
 
 // @arch-flow-step Gates WebSocket upgrades on /api/novnc/ws path and origin allowlist; destroys unauthorized sockets with 403.
 server.on("upgrade", (req, socket, head) => {
-  const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+  let url: URL;
+  try {
+    url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+  } catch {
+    socket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
+    socket.destroy();
+    return;
+  }
   if (url.pathname !== "/api/novnc/ws") {
     socket.destroy();
     return;

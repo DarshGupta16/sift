@@ -4,7 +4,13 @@ import { createLlmClient } from "$lib/server/llm";
 import { getRepo } from "$lib/server/repo";
 import type { RequestHandler } from "./$types";
 
+let regenerateInFlight = false;
+
 export const POST: RequestHandler = async () => {
+  if (regenerateInFlight) {
+    return json({ error: "Brief regeneration is already in progress." }, { status: 409 });
+  }
+  regenerateInFlight = true;
   try {
     const repo = await getRepo();
     const settings = await repo.getSettings();
@@ -26,5 +32,7 @@ export const POST: RequestHandler = async () => {
     const message = err instanceof Error ? err.message : "Brief regeneration failed.";
     const isEmpty = message.toLowerCase().includes("no harvested posts");
     return json({ error: message }, { status: isEmpty ? 400 : 500 });
+  } finally {
+    regenerateInFlight = false;
   }
 };

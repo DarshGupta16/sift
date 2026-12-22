@@ -12,3 +12,4 @@ coverage
 .tarmac/cache.sqlite
 .tarmac/cache.sqlite-shm
 .tarmac/cache.sqlite-wal
+.local-test-profile

@@ -22,7 +22,7 @@ export function estimateCostUsd(
   outputTokens: number,
   pricing: ModelPricingMap,
 ): number {
-  const price = pricing[model];
+  const price = Object.hasOwn(pricing, model) ? pricing[model] : undefined;
   if (!price) return 0;
   const inputCost = (Math.max(0, inputTokens) / 1_000_000) * price.input_per_1m_usd;
   const outputCost = (Math.max(0, outputTokens) / 1_000_000) * price.output_per_1m_usd;
@@ -43,10 +43,15 @@ function addLogToTotals(totals: UsageTotals, log: UsageLogRecord): void {
   totals.input_tokens += log.input_tokens;
   totals.output_tokens += log.output_tokens;
   totals.total_tokens += log.input_tokens + log.output_tokens;
-  totals.estimated_cost_usd = Number(
-    (totals.estimated_cost_usd + log.estimated_cost_usd).toFixed(8),
-  );
+  totals.estimated_cost_usd += log.estimated_cost_usd;
   totals.calls += 1;
+}
+
+function finalizeTotals(totals: UsageTotals): UsageTotals {
+  return {
+    ...totals,
+    estimated_cost_usd: Number(totals.estimated_cost_usd.toFixed(8)),
+  };
 }
 
 function formatDateInTz(iso: string, timeZone: string): string {
@@ -120,18 +125,18 @@ export function buildUsageSummary(
 
   const buckets: UsageBucket[] = [...bucketMap.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([bucket, totals]) => ({ bucket, ...totals }));
+    .map(([bucket, totals]) => ({ bucket, ...finalizeTotals(totals) }));
 
   const byOperation: UsageBreakdownItem[] = [...opMap.entries()]
-    .map(([key, totals]) => ({ key, ...totals }))
+    .map(([key, totals]) => ({ key, ...finalizeTotals(totals) }))
     .sort((a, b) => b.estimated_cost_usd - a.estimated_cost_usd || b.total_tokens - a.total_tokens);
 
   const byModel: UsageBreakdownItem[] = [...modelMap.entries()]
-    .map(([key, totals]) => ({ key, ...totals }))
+    .map(([key, totals]) => ({ key, ...finalizeTotals(totals) }))
     .sort((a, b) => b.estimated_cost_usd - a.estimated_cost_usd || b.total_tokens - a.total_tokens);
 
   return {
-    lifetime,
+    lifetime: finalizeTotals(lifetime),
     timeframe,
     buckets,
     by_operation: byOperation,

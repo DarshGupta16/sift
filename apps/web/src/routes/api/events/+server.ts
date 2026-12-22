@@ -12,41 +12,60 @@ export const GET: RequestHandler = async () => {
   let cleanup: (() => void) | null = null;
   let heartbeat: ReturnType<typeof setInterval> | null = null;
 
+  const teardown = () => {
+    if (cancelled) return;
+    cancelled = true;
+    if (heartbeat) {
+      clearInterval(heartbeat);
+      heartbeat = null;
+    }
+    const fn = cleanup;
+    cleanup = null;
+    fn?.();
+  };
+
   const stream = new ReadableStream({
     async start(controller) {
-      controller.enqueue(encoder.encode(": connected\n\n"));
+      try {
+        controller.enqueue(encoder.encode(": connected\n\n"));
 
-      const unsub = await addSseListener((msg) => {
-        if (cancelled) return;
-        try {
-          controller.enqueue(encoder.encode(`event: pb\ndata: ${JSON.stringify(msg)}\n\n`));
-        } catch {
-          // Stream closed.
-        }
-      });
+        const unsub = await addSseListener((msg) => {
+          if (cancelled) return;
+          try {
+            controller.enqueue(encoder.encode(`event: pb\ndata: ${JSON.stringify(msg)}\n\n`));
+          } catch {
+            teardown();
+          }
+        });
 
-      if (cancelled) {
-        unsub();
-        return;
-      }
-      cleanup = unsub;
-
-      heartbeat = setInterval(() => {
         if (cancelled) {
-          if (heartbeat) clearInterval(heartbeat);
+          unsub();
           return;
         }
+        cleanup = unsub;
+
+        heartbeat = setInterval(() => {
+          if (cancelled) {
+            teardown();
+            return;
+          }
+          try {
+            controller.enqueue(encoder.encode(": ping\n\n"));
+          } catch {
+            teardown();
+          }
+        }, 25000);
+      } catch (err) {
+        teardown();
         try {
-          controller.enqueue(encoder.encode(": ping\n\n"));
+          controller.error(err);
         } catch {
-          if (heartbeat) clearInterval(heartbeat);
+          // Controller already closed or errored.
         }
-      }, 25000);
+      }
     },
     cancel() {
-      cancelled = true;
-      if (heartbeat) clearInterval(heartbeat);
-      cleanup?.();
+      teardown();
     },
   });
 

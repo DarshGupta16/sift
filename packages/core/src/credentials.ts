@@ -146,8 +146,8 @@ export function getMaskedCredentialsStatus(
     llm_audit_model: settings.llm_audit_model || env.DEFAULT_LLM_AUDIT_MODEL || "gpt-4o-mini",
     llm_strong_model: settings.llm_strong_model || env.DEFAULT_LLM_STRONG_MODEL || "gpt-4o",
     llm_audit_reasoning_effort:
-      settings.llm_audit_reasoning_effort ?? env.DEFAULT_LLM_AUDIT_REASONING_EFFORT ?? "",
+      settings.llm_audit_reasoning_effort || env.DEFAULT_LLM_AUDIT_REASONING_EFFORT || "",
     llm_strong_reasoning_effort:
-      settings.llm_strong_reasoning_effort ?? env.DEFAULT_LLM_STRONG_REASONING_EFFORT ?? "",
+      settings.llm_strong_reasoning_effort || env.DEFAULT_LLM_STRONG_REASONING_EFFORT || "",
   };
 }

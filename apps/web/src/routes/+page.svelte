@@ -13,7 +13,7 @@ async function regenerateBrief() {
   regenError = "";
   try {
     const res = await fetch("/api/brief/regenerate", { method: "POST" });
-    const body = (await res.json()) as { error?: string };
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
     if (!res.ok) {
       regenError = body.error || "Failed to regenerate brief.";
       return;

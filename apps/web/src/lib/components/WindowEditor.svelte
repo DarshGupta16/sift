@@ -18,7 +18,7 @@ function removeWindow(index: number) {
 }
 
 function addWindow() {
-  const id = `win_${Date.now().toString(36)}`;
+  const id = `win_${crypto.randomUUID()}`;
   onchange([
     ...windows,
     {
@@ -82,7 +82,10 @@ function addWindow() {
           value={win.jitter_minutes}
           oninput={(e) =>
             updateWindow(i, {
-              jitter_minutes: Math.max(0, Number((e.currentTarget as HTMLInputElement).value) || 0),
+              jitter_minutes: Math.min(
+                120,
+                Math.max(0, Number((e.currentTarget as HTMLInputElement).value) || 0),
+              ),
             })}
           class="sift-input rounded px-2 py-1 w-14 text-center"
         />

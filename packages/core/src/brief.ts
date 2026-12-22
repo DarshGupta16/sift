@@ -79,6 +79,9 @@ export function getUtcRangeForLocalDate(
   briefDate: string,
   timezone: string,
 ): { sinceIso: string; untilIso: string } {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(briefDate)) {
+    throw new Error(`Invalid briefDate "${briefDate}": expected YYYY-MM-DD format.`);
+  }
   const [y, m, d] = briefDate.split("-").map(Number);
   const nextDayUtc = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + 1));
   const nextBriefDate = nextDayUtc.toISOString().slice(0, 10);
@@ -162,7 +165,12 @@ export async function synthesizeDailyBrief(
     until_iso: untilIso,
     limit: 500,
   });
-  const posts = allPosts.filter((post) => post.harvested_at < untilIso);
+  const sinceMs = Date.parse(sinceIso);
+  const untilMs = Date.parse(untilIso);
+  const posts = allPosts.filter((post) => {
+    const ts = Date.parse(post.harvested_at);
+    return Number.isFinite(ts) && ts >= sinceMs && ts < untilMs;
+  });
 
   if (posts.length === 0) {
     if (opts.emptyBehavior === "throw") {
@@ -194,7 +202,8 @@ export async function synthesizeDailyBrief(
         relevance: post.relevance,
         is_breaking_news: post.is_breaking_news,
         watchlist_slugs: evaluateWatchlistMatches(post, rules).map((m) => m.slug),
-        text: post.text + (post.article_text ? `\n[Article]: ${post.article_text}` : ""),
+        text: post.text,
+        article_text: post.article_text ? post.article_text.slice(0, 1200) : undefined,
       })),
     ),
     schema: llmBriefOutputSchema,

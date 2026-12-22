@@ -90,6 +90,7 @@ export const PROMPTS = {
         is_breaking_news: number;
         watchlist_slugs: string[];
         text: string;
+        article_text?: string;
       }>,
     ): string {
       const formatted = candidates.map((c) => ({
@@ -99,6 +100,7 @@ export const PROMPTS = {
         breaking: Number(c.is_breaking_news.toFixed(2)),
         watchlist: c.watchlist_slugs,
         text: c.text.slice(0, 500),
+        ...(c.article_text ? { article_text: c.article_text.slice(0, 1200) } : {}),
       }));
       return `Date: ${briefDate}\nCandidates:\n${JSON.stringify(formatted, null, 2)}`;
     },

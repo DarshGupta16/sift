@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { MaskedCredentials } from "@sift/core";
+import type { MaskedCredentialsStatus } from "@sift/core";
 import ApiCredentialsForm from "$lib/components/ApiCredentialsForm.svelte";
 
 interface Props {
@@ -7,7 +7,7 @@ interface Props {
   workerOk: boolean;
   novncReady: boolean;
   timezone: string;
-  credentials: MaskedCredentials;
+  credentials: MaskedCredentialsStatus | null;
   hasEncryptionKey: boolean;
   onTimezoneChange: (value: string) => void;
   onCredentialsSaved: () => void;
@@ -62,11 +62,17 @@ let {
   </label>
 
   <div class="sift-surface rounded p-6">
-    <ApiCredentialsForm
-      {credentials}
-      {hasEncryptionKey}
-      onSaved={onCredentialsSaved}
-    />
+    {#if credentials}
+      <ApiCredentialsForm
+        {credentials}
+        {hasEncryptionKey}
+        onSaved={onCredentialsSaved}
+      />
+    {:else}
+      <p class="font-mono text-xs text-[var(--sift-bad)]">
+        PocketBase is currently unreachable. Start the database and refresh to configure API credentials.
+      </p>
+    {/if}
   </div>
 
   <div class="flex justify-end">

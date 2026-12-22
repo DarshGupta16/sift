@@ -11,30 +11,57 @@ import {
   X_AUTH_STATUSES,
 } from "./constants";
 
+export const httpUrlSchema = z
+  .string()
+  .url()
+  .refine(
+    (value) => {
+      try {
+        const protocol = new URL(value).protocol;
+        return protocol === "http:" || protocol === "https:";
+      } catch {
+        return false;
+      }
+    },
+    { message: "URL must use http:// or https://" },
+  );
+
+export const optionalHttpUrlSchema = z.union([httpUrlSchema, z.literal("")]);
+
 export const scheduleWindowSchema = z.object({
   id: z.string().min(1).max(64),
   label: z.string().min(1).max(64),
-  start_time: z.string().regex(/^\d{2}:\d{2}$/, "Expected HH:MM format"),
-  end_time: z.string().regex(/^\d{2}:\d{2}$/, "Expected HH:MM format"),
+  start_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Expected HH:MM format"),
+  end_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Expected HH:MM format"),
   jitter_minutes: z.number().int().min(0).max(180),
   enabled: z.boolean(),
 });
 
-export const kinematicsConfigSchema = z.object({
-  base_wpm: z.number().min(80).max(600),
-  wpm_jitter_ratio: z.number().min(0).max(0.6),
-  low_align_dwell_min_ms: z.number().int().min(100).max(5000),
-  low_align_dwell_max_ms: z.number().int().min(100).max(10000),
-  promoted_watchlist_max_dwell_ms: z.number().int().min(500).max(15000),
-  micro_scroll_step_min_px: z.number().int().min(20).max(600),
-  micro_scroll_step_max_px: z.number().int().min(20).max(1000),
-  micro_scroll_pause_min_ms: z.number().int().min(100).max(5000),
-  micro_scroll_pause_max_ms: z.number().int().min(100).max(10000),
-});
+export const kinematicsConfigSchema = z
+  .object({
+    base_wpm: z.number().min(80).max(600),
+    wpm_jitter_ratio: z.number().min(0).max(0.6),
+    low_align_dwell_min_ms: z.number().int().min(100).max(5000),
+    low_align_dwell_max_ms: z.number().int().min(100).max(10000),
+    promoted_watchlist_max_dwell_ms: z.number().int().min(500).max(15000),
+    micro_scroll_step_min_px: z.number().int().min(20).max(600),
+    micro_scroll_step_max_px: z.number().int().min(20).max(1000),
+    micro_scroll_pause_min_ms: z.number().int().min(100).max(5000),
+    micro_scroll_pause_max_ms: z.number().int().min(100).max(10000),
+  })
+  .refine((c) => c.low_align_dwell_min_ms <= c.low_align_dwell_max_ms, {
+    message: "low_align_dwell_min_ms must be <= low_align_dwell_max_ms",
+  })
+  .refine((c) => c.micro_scroll_step_min_px <= c.micro_scroll_step_max_px, {
+    message: "micro_scroll_step_min_px must be <= micro_scroll_step_max_px",
+  })
+  .refine((c) => c.micro_scroll_pause_min_ms <= c.micro_scroll_pause_max_ms, {
+    message: "micro_scroll_pause_min_ms must be <= micro_scroll_pause_max_ms",
+  });
 
 export const modelPriceSchema = z.object({
-  input_per_1m_usd: z.number().min(0),
-  output_per_1m_usd: z.number().min(0),
+  input_per_1m_usd: z.number().finite().min(0),
+  output_per_1m_usd: z.number().finite().min(0),
 });
 
 export const modelPricingMapSchema = z.record(z.string().min(1), modelPriceSchema);
@@ -73,13 +100,13 @@ export const watchlistHighlightSchema = z.object({
   post_id: z.string().min(1),
   title: z.string().min(1).max(160),
   deadline: z.string().nullable(),
-  signup_url: z.string().nullable(),
+  signup_url: httpUrlSchema.nullable(),
 });
 
 export const ingestPayloadSchema = z.object({
   source: z.enum(SOURCES).default("x"),
   external_id: z.string().min(1),
-  url: z.string().url(),
+  url: httpUrlSchema,
   author_handle: z.string().min(1),
   author_name: z.string().default(""),
   posted_at: z.string().optional(),
@@ -88,30 +115,13 @@ export const ingestPayloadSchema = z.object({
   thread_post_count: z.number().int().min(1).default(1),
   is_promoted: z.boolean().default(false),
   quoted_text: z.string().nullable().default(null),
-  external_urls: z.array(z.string().url()).default([]),
+  external_urls: z.array(httpUrlSchema).default([]),
   feedback: z.enum(FEEDBACK_VALUES).optional(),
   user_note: z.string().nullable().optional(),
   pinned: z.boolean().optional(),
 });
 
 export const reasoningEffortSchema = z.union([z.enum(REASONING_EFFORTS), z.literal("")]);
-
-export const httpUrlSchema = z
-  .string()
-  .url()
-  .refine(
-    (value) => {
-      try {
-        const protocol = new URL(value).protocol;
-        return protocol === "http:" || protocol === "https:";
-      } catch {
-        return false;
-      }
-    },
-    { message: "URL must use http:// or https://" },
-  );
-
-export const optionalHttpUrlSchema = z.union([httpUrlSchema, z.literal("")]);
 
 export const onboardingCredentialsSchema = z.object({
   timezone: z.string().min(1).optional(),

@@ -8,7 +8,10 @@ let { data } = $props();
 let summary = $state<UsageSummary | null>(null);
 let activeTimeframe = $state<UsageTimeframe>("daily");
 let loading = $state(false);
+let errorMsg = $state("");
 let initialized = false;
+let abortController: AbortController | null = null;
+let fetchSeq = 0;
 
 $effect(() => {
   if (!initialized) {
@@ -24,15 +27,32 @@ $effect(() => {
 
 async function selectTimeframe(tf: UsageTimeframe) {
   if (tf === activeTimeframe) return;
+  abortController?.abort();
+  const controller = new AbortController();
+  abortController = controller;
+  const seq = ++fetchSeq;
   loading = true;
-  activeTimeframe = tf;
+  errorMsg = "";
   try {
-    const res = await fetch(`/api/analytics?timeframe=${tf}`);
-    if (res.ok) {
-      summary = (await res.json()) as UsageSummary;
+    const res = await fetch(`/api/analytics?timeframe=${tf}`, {
+      signal: controller.signal,
+    });
+    if (seq !== fetchSeq || controller.signal.aborted) return;
+    if (!res.ok) {
+      errorMsg = "Failed to load usage analytics.";
+      return;
     }
+    const nextSummary = (await res.json()) as UsageSummary;
+    if (seq !== fetchSeq || controller.signal.aborted) return;
+    activeTimeframe = tf;
+    summary = nextSummary;
+  } catch (err) {
+    if (controller.signal.aborted || seq !== fetchSeq) return;
+    errorMsg = err instanceof Error ? err.message : "Failed to load usage analytics.";
   } finally {
-    loading = false;
+    if (seq === fetchSeq) {
+      loading = false;
+    }
   }
 }
 </script>
@@ -65,6 +85,12 @@ async function selectTimeframe(tf: UsageTimeframe) {
       {/each}
     </div>
   </header>
+
+  {#if errorMsg}
+    <p class="text-sm rounded border px-4 py-2" style="color: var(--sift-accent); border-color: var(--sift-accent); background-color: var(--sift-accent-soft);">
+      {errorMsg}
+    </p>
+  {/if}
 
   {#if summary}
     {#if summary.unpriced_models.length > 0}

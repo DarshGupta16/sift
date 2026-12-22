@@ -6,7 +6,7 @@ import { getRepo } from "$lib/server/repo";
 import type { RequestHandler } from "./$types";
 
 const patchRuleSchema = z.object({
-  user_intent: z.string().min(4).optional(),
+  user_intent: z.string().trim().min(4).optional(),
   threshold: z.number().min(0.1).max(0.99).optional(),
   require_upcoming: z.boolean().optional(),
   enabled: z.boolean().optional(),
@@ -26,6 +26,9 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
   }
 
   const patch: Record<string, unknown> = { ...parsed.data };
+  if (parsed.data.user_intent) {
+    patch.user_intent = parsed.data.user_intent.trim();
+  }
   if (parsed.data.user_intent && parsed.data.user_intent.trim() !== existing.user_intent) {
     try {
       const llm = await createLlmClient(repo);

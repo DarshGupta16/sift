@@ -11,7 +11,7 @@ export const CNL_SYSTEM_INVARIANT = [
 
 const TO_BE_VERB_PATTERN = /\b(am|is|are|was|were|be|being|been)\b/gi;
 const TO_BE_CONTRACTION_PATTERN =
-  /\b(i'm|you're|we're|they're|it's|that's|there's|here's|who's|what's)\b/gi;
+  /\b(i['’]m|you['’]re|we['’]re|they['’]re|it['’]s|that['’]s|there['’]s|here['’]s|who['’]s|what['’]s|he['’]s|she['’]s|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|ain['’]t)\b/gi;
 
 export interface CnlCheckResult {
   valid: boolean;

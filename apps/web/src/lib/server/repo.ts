@@ -7,6 +7,7 @@ const PB_ADMIN_PASSWORD = process.env.PB_ADMIN_PASSWORD || "";
 
 let pbInstance: PocketBase | null = null;
 let repoInstance: SiftRepository | null = null;
+let pbAuthenticated = false;
 let initPromise: Promise<{ pb: PocketBase; repo: SiftRepository }> | null = null;
 
 async function connectPocketBase(): Promise<{ pb: PocketBase; repo: SiftRepository }> {
@@ -15,6 +16,9 @@ async function connectPocketBase(): Promise<{ pb: PocketBase; repo: SiftReposito
 
   if (PB_ADMIN_PASSWORD) {
     await pb.collection("_superusers").authWithPassword(PB_ADMIN_EMAIL, PB_ADMIN_PASSWORD);
+    pbAuthenticated = true;
+  } else {
+    pbAuthenticated = false;
   }
 
   await ensurePocketBaseSchema(pb);
@@ -27,7 +31,7 @@ async function connectPocketBase(): Promise<{ pb: PocketBase; repo: SiftReposito
 }
 
 async function ensureInitialized(): Promise<{ pb: PocketBase; repo: SiftRepository }> {
-  if (pbInstance && repoInstance && pbInstance.authStore.isValid) {
+  if (pbInstance && repoInstance && (!pbAuthenticated || pbInstance.authStore.isValid)) {
     return { pb: pbInstance, repo: repoInstance };
   }
   if (!initPromise) {

@@ -23,7 +23,7 @@ export function extractPathValues(root: unknown, path: string | undefined): unkn
         }
         continue;
       }
-      if (isRecord(item) && segment in item) {
+      if (isRecord(item) && Object.hasOwn(item, segment)) {
         next.push(item[segment]);
       }
     }
@@ -127,7 +127,9 @@ export function parseGraphqlPayload(payload: unknown, mapping: ParserMappingJson
 
     const isEntryPromoted =
       Boolean(mapping.is_promoted_path) &&
-      extractPathValues(entry, `content.itemContent.${mapping.is_promoted_path}`).length > 0;
+      extractPathValues(entry, `content.itemContent.${mapping.is_promoted_path}`).some(
+        (v) => v !== null && v !== undefined && v !== false && v !== "" && v !== 0,
+      );
 
     for (const candidate of tweetCandidates) {
       const tweet = unwrapTweet(candidate);
@@ -151,7 +153,9 @@ export function parseGraphqlPayload(payload: unknown, mapping: ParserMappingJson
 
       const isPromoted =
         isEntryPromoted ||
-        extractPathValues(tweet, mapping.is_promoted_path).some((v) => v != null && v !== false);
+        extractPathValues(tweet, mapping.is_promoted_path).some(
+          (v) => v !== null && v !== undefined && v !== false && v !== "" && v !== 0,
+        );
 
       const quotedNoteText = firstString(tweet, mapping.quoted_note_text_path);
       const quotedLegacyText = firstString(tweet, mapping.quoted_text_path);
@@ -214,12 +218,6 @@ export function validateMappingAgainstSample(
   if (result.tweets.length === 0) {
     errors.push("Mapping extracted 0 valid tweets (id, author_handle, and text are required).");
   }
-  for (const tweet of result.tweets) {
-    if (!tweet.external_id || !tweet.author_handle || !tweet.text) {
-      errors.push("Extracted tweet is missing required fields (external_id, author_handle, text).");
-      break;
-    }
-  }
 
   return {
     valid: errors.length === 0,
@@ -279,6 +277,10 @@ export function redactPayloadSample(
     return serialized;
   }
   const suffix = "\n/* truncated */";
-  const budget = Math.max(0, maxBytes - Buffer.byteLength(suffix, "utf8"));
+  const suffixBytes = Buffer.byteLength(suffix, "utf8");
+  if (maxBytes < suffixBytes) {
+    return truncateUtf8(serialized, maxBytes);
+  }
+  const budget = maxBytes - suffixBytes;
   return `${truncateUtf8(serialized, budget)}${suffix}`;
 }

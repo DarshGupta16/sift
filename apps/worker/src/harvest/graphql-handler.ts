@@ -81,6 +81,7 @@ export function createGraphqlResponseHandler(options: GraphqlHandlerOptions): Gr
           currentMapping: latestMapping,
           sessionId,
           repo,
+          isClosed: () => closed,
           llmRepairFn: async ({
             endpoint: ep,
             previousMapping,
@@ -131,8 +132,12 @@ export function createGraphqlResponseHandler(options: GraphqlHandlerOptions): Gr
       const mapping = await getMapping(repo, endpoint);
       const parsed = parseGraphqlPayload(payload, mapping);
 
-      if (parsed.entryCount > 0 && parsed.tweets.length === 0 && llm) {
-        await runSerializedRepair(endpoint, payload);
+      if (parsed.entryCount > 0 && parsed.tweets.length === 0) {
+        if (llm) {
+          await runSerializedRepair(endpoint, payload);
+        } else {
+          onDomFallback?.();
+        }
         return;
       }
 

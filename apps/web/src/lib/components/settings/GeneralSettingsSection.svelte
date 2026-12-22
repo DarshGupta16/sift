@@ -1,12 +1,17 @@
 <script lang="ts">
-import {
-  DEFAULT_KINEMATICS_CONFIG,
-  type FeedMode,
-  type KinematicsConfig,
-  type ModelPricingMap,
-  type ScheduleWindow,
+import type {
+  FeedMode,
+  KinematicsConfig,
+  ModelPricingMap,
+  ScheduleWindow,
 } from "@sift/core";
 import WindowEditor from "$lib/components/WindowEditor.svelte";
+
+// Local copy avoids pulling @sift/core's barrel (which re-exports node:crypto) into the browser bundle.
+const DEFAULT_KINEMATICS_DEFAULTS = {
+  base_wpm: 400,
+  wpm_jitter_ratio: 0.18,
+} as const;
 
 interface GeneralSettingsData {
   schedule_windows: ScheduleWindow[];
@@ -136,8 +141,8 @@ async function saveGeneralSettings() {
   </div>
 
   {#if kinematics}
-    {@const baseWpmModified = kinematics.base_wpm !== DEFAULT_KINEMATICS_CONFIG.base_wpm}
-    {@const jitterModified = kinematics.wpm_jitter_ratio !== DEFAULT_KINEMATICS_CONFIG.wpm_jitter_ratio}
+    {@const baseWpmModified = kinematics.base_wpm !== DEFAULT_KINEMATICS_DEFAULTS.base_wpm}
+    {@const jitterModified = kinematics.wpm_jitter_ratio !== DEFAULT_KINEMATICS_DEFAULTS.wpm_jitter_ratio}
     <div class="grid gap-4 sm:grid-cols-2 text-sm pt-2">
       <div
         class="space-y-1 transition-colors"
@@ -151,13 +156,13 @@ async function saveGeneralSettings() {
             <button
               type="button"
               onclick={() => {
-                if (kinematics) kinematics.base_wpm = DEFAULT_KINEMATICS_CONFIG.base_wpm;
+                if (kinematics) kinematics.base_wpm = DEFAULT_KINEMATICS_DEFAULTS.base_wpm;
               }}
               class="font-mono text-[10px] underline underline-offset-2"
               style="color: var(--sift-accent);"
-              title="Reset to default ({DEFAULT_KINEMATICS_CONFIG.base_wpm})"
+              title="Reset to default ({DEFAULT_KINEMATICS_DEFAULTS.base_wpm})"
             >
-              Modified · Reset ({DEFAULT_KINEMATICS_CONFIG.base_wpm})
+              Modified · Reset ({DEFAULT_KINEMATICS_DEFAULTS.base_wpm})
             </button>
           {/if}
         </div>
@@ -175,13 +180,13 @@ async function saveGeneralSettings() {
             <button
               type="button"
               onclick={() => {
-                if (kinematics) kinematics.wpm_jitter_ratio = DEFAULT_KINEMATICS_CONFIG.wpm_jitter_ratio;
+                if (kinematics) kinematics.wpm_jitter_ratio = DEFAULT_KINEMATICS_DEFAULTS.wpm_jitter_ratio;
               }}
               class="font-mono text-[10px] underline underline-offset-2"
               style="color: var(--sift-accent);"
-              title="Reset to default ({DEFAULT_KINEMATICS_CONFIG.wpm_jitter_ratio})"
+              title="Reset to default ({DEFAULT_KINEMATICS_DEFAULTS.wpm_jitter_ratio})"
             >
-              Modified · Reset ({DEFAULT_KINEMATICS_CONFIG.wpm_jitter_ratio})
+              Modified · Reset ({DEFAULT_KINEMATICS_DEFAULTS.wpm_jitter_ratio})
             </button>
           {/if}
         </div>

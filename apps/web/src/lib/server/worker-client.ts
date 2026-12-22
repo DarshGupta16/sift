@@ -73,6 +73,36 @@ async function callWorker<T>(
   return data;
 }
 
+export interface WorkerAuditBatchState {
+  batchId: string;
+  inputFileId: string;
+  customId: string;
+  postIds: string[];
+  model: string;
+  submittedAt: string;
+  baseUrl?: string;
+  auditRunId?: string;
+  parsedGate?: { should_update: boolean; rationale: string };
+}
+
+export interface WorkerAuditStatusResponse {
+  ok: boolean;
+  pending: boolean;
+  batch: WorkerAuditBatchState | null;
+  error?: string;
+}
+
+export interface WorkerAuditRunResponse {
+  ok: boolean;
+  feedbackCount: number;
+  updatedProfile: boolean;
+  newVersion: number | null;
+  rationale: string;
+  batchId?: string | null;
+  status?: string;
+  error?: string;
+}
+
 export const workerClient = {
   async getStatus(): Promise<WorkerStatus> {
     try {
@@ -137,5 +167,26 @@ export const workerClient = {
 
   async abortSession(): Promise<WorkerActionResponse> {
     return callWorker<WorkerActionResponse>("/sessions/abort", { method: "POST" });
+  },
+
+  async getAuditStatus(): Promise<WorkerAuditStatusResponse> {
+    try {
+      return await callWorker<WorkerAuditStatusResponse>(
+        "/jobs/audit/status",
+        { method: "GET" },
+        5000,
+      );
+    } catch (err) {
+      return {
+        ok: false,
+        pending: false,
+        batch: null,
+        error: err instanceof Error ? err.message : "Worker unreachable",
+      };
+    }
+  },
+
+  async runAudit(): Promise<WorkerAuditRunResponse> {
+    return callWorker<WorkerAuditRunResponse>("/jobs/audit", { method: "POST" }, 90_000);
   },
 };

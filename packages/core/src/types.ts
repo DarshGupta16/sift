@@ -1,5 +1,7 @@
 import type {
   ArticleStatus,
+  AuditRunMode,
+  AuditRunStatus,
   CompileMode,
   FeedbackValue,
   FeedMode,
@@ -192,6 +194,41 @@ export interface UsageLogRecord extends BaseRecord {
   input_tokens: number;
   output_tokens: number;
   estimated_cost_usd: number;
+}
+
+export interface AuditFeedbackSnapshot {
+  post_id: string;
+  author_handle: string;
+  url: string;
+  feedback: FeedbackValue;
+  user_note: string | null;
+  text: string;
+  harvested_at: string;
+}
+
+export interface AuditRunRecord extends BaseRecord {
+  mode: AuditRunMode;
+  status: AuditRunStatus;
+  batch_id: string;
+  input_file_id: string;
+  output_file_id: string;
+  custom_id: string;
+  model: string;
+  base_url: string;
+  post_ids: string[];
+  feedback_snapshot: AuditFeedbackSnapshot[];
+  request_payload: Record<string, unknown> | null;
+  gate_result: { should_update: boolean; rationale: string } | null;
+  should_update: boolean;
+  rationale: string;
+  resulting_profile_version: number | null;
+  submitted_at: string;
+  last_polled_at: string | null;
+  completed_at: string | null;
+  estimated_cost_usd: number;
+  error_message: string;
+  created: string;
+  updated: string;
 }
 
 export interface SettingsRecord extends BaseRecord {
@@ -395,6 +432,17 @@ export interface SiftRepository {
   // Usage logs (append-only, never pruned)
   recordUsage(input: Omit<UsageLogRecord, "id" | "created">): Promise<UsageLogRecord>;
   listUsageLogs(sinceIso?: string): Promise<UsageLogRecord[]>;
+
+  // Audit runs (persistent history & OpenAI Batch API tracking)
+  getActiveAuditRun(): Promise<AuditRunRecord | null>;
+  listAuditRuns(limit?: number): Promise<AuditRunRecord[]>;
+  createAuditRun(
+    input: Omit<AuditRunRecord, "id" | "created" | "updated">,
+  ): Promise<AuditRunRecord>;
+  updateAuditRun(
+    id: string,
+    patch: Partial<Omit<AuditRunRecord, "id" | "created" | "updated">>,
+  ): Promise<AuditRunRecord>;
 
   // Retention (Invariant #7)
   pruneExpiredData(nowIso: string, postTtlDays: number, seenTtlDays: number): Promise<PruneResult>;

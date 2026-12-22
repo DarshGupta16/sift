@@ -6,7 +6,7 @@ import { startControlServer } from "./control-server";
 import { SessionCoordinator } from "./coordinator";
 import { runHarvestSession } from "./harvester";
 import { runArticleFetcherJob } from "./jobs/article-fetcher";
-import { runAuditJob } from "./jobs/audit-job";
+import { pollPendingAuditBatchIfDue, runAuditJob } from "./jobs/audit-job";
 import { runPrunerJob } from "./jobs/pruner";
 import { runScorerRetryJob } from "./jobs/scorer-retry";
 import { startSchedulerLoop } from "./scheduler";
@@ -122,6 +122,18 @@ async function main() {
       });
   }, 45_000);
 
+  // @arch-flow-step [SHARED STATE] Polls pending OpenAI audit batches every 15 minutes so completed batches apply before the next 03:30 run.
+  let auditPollRunning = false;
+  const auditPollTimer = setInterval(() => {
+    if (auditPollRunning) return;
+    auditPollRunning = true;
+    void pollPendingAuditBatchIfDue(repo)
+      .catch((err) => console.error("[audit-poll] error:", err))
+      .finally(() => {
+        auditPollRunning = false;
+      });
+  }, 15 * 60_000);
+
   // @arch-flow-step Registers SIGTERM/SIGINT shutdown handler to stop scheduler, clear timers, abort active session, and close Chromium.
   let shuttingDown = false;
   const shutdown = async () => {
@@ -131,6 +143,7 @@ async function main() {
     stopScheduler();
     clearInterval(retryTimer);
     clearInterval(articleTimer);
+    clearInterval(auditPollTimer);
     control.abortActiveSession();
     const waitDeadline = Date.now() + 10_000;
     while (coordinator.isBusy() && Date.now() < waitDeadline) {

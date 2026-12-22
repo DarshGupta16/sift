@@ -7,6 +7,7 @@ export const COLLECTIONS = {
   sessions: "sessions",
   parserMappings: "parser_mappings",
   usageLogs: "usage_logs",
+  auditRuns: "audit_runs",
   settings: "settings",
 } as const;
 
@@ -69,6 +70,20 @@ export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 export const X_AUTH_STATUSES = ["unknown", "authenticated", "auth_required"] as const;
 export type XAuthStatus = (typeof X_AUTH_STATUSES)[number];
+
+export const AUDIT_RUN_MODES = ["batch", "direct", "manual_recompile"] as const;
+export type AuditRunMode = (typeof AUDIT_RUN_MODES)[number];
+
+export const AUDIT_RUN_STATUSES = [
+  "validating",
+  "in_progress",
+  "finalizing",
+  "completed",
+  "failed",
+  "expired",
+  "cancelled",
+] as const;
+export type AuditRunStatus = (typeof AUDIT_RUN_STATUSES)[number];
 
 export const USAGE_TIMEFRAMES = ["daily", "weekly", "monthly"] as const;
 export type UsageTimeframe = (typeof USAGE_TIMEFRAMES)[number];

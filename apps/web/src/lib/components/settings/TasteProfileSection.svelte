@@ -88,13 +88,19 @@ async function recompile(mode: "incremental" | "full") {
 
 <section class="space-y-4">
   <div class="flex flex-wrap items-baseline justify-between gap-2 border-b sift-rule pb-2">
-    <h2 class="font-serif text-2xl font-medium">Taste Profile</h2>
+    <div class="flex flex-wrap items-baseline gap-3">
+      <h2 class="font-serif text-2xl font-medium">Taste Profile</h2>
+      <a href="/audits" class="font-mono text-xs underline underline-offset-2" style="color: var(--sift-muted);">
+        View audit queue & batch status ->
+      </a>
+    </div>
     <div class="flex gap-2">
       <button
         type="button"
         disabled={profileBusy}
         onclick={() => void recompile("incremental")}
         class="sift-btn-secondary rounded px-3 py-1 text-xs font-mono"
+        title="Runs a synchronous Audit Gate + patch immediately (bypasses OpenAI Batch API)"
       >
         Incremental Recompile
       </button>

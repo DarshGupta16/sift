@@ -2,6 +2,7 @@ import { llmAuditGateOutputSchema, llmProfileOutputSchema, PROMPTS } from "@sift
 import { json } from "@sveltejs/kit";
 import { z } from "zod";
 import { createLlmClient } from "$lib/server/llm";
+import { resolveCurrentCredentials } from "$lib/server/credentials";
 import { getRepo } from "$lib/server/repo";
 import { WorkerHttpError, workerClient } from "$lib/server/worker-client";
 import type { RequestHandler } from "./$types";
@@ -60,17 +61,59 @@ export const POST: RequestHandler = async ({ request }) => {
     }
 
     const llm = await createLlmClient(repo);
+    const settings = await repo.getSettings();
+    const creds = resolveCurrentCredentials(settings);
+    const submittedAt = new Date().toISOString();
+    const userPrompt = PROMPTS.auditGate.buildUser(active.human_summary, feedbackPosts);
     const gate = await llm.callStructured({
       slot: "audit",
       operation: "llm_audit_gate",
       system: PROMPTS.auditGate.system,
-      user: PROMPTS.auditGate.buildUser(active.human_summary, feedbackPosts),
+      user: userPrompt,
       schema: llmAuditGateOutputSchema,
       temperature: 0,
     });
 
+    const feedbackSnapshot = feedbackPosts.map((p) => ({
+      post_id: p.id,
+      author_handle: p.author_handle,
+      url: p.url,
+      feedback: p.feedback,
+      user_note: p.user_note,
+      text: p.text.slice(0, 500),
+      harvested_at: p.harvested_at,
+    }));
+
     if (!gate.should_update) {
       await repo.markPostsFeedbackAudited(feedbackPosts.map((p) => p.id));
+      await repo
+        .createAuditRun({
+          mode: "manual_recompile",
+          status: "completed",
+          batch_id: "",
+          input_file_id: "",
+          output_file_id: "",
+          custom_id: "",
+          model: creds.llmAuditModel,
+          base_url: creds.llmAuditBaseUrl,
+          post_ids: feedbackPosts.map((p) => p.id),
+          feedback_snapshot: feedbackSnapshot,
+          request_payload: {
+            system: PROMPTS.auditGate.system,
+            user: userPrompt,
+            model: creds.llmAuditModel,
+          },
+          gate_result: gate,
+          should_update: false,
+          rationale: gate.rationale || "Feedback did not introduce new preferences.",
+          resulting_profile_version: null,
+          submitted_at: submittedAt,
+          last_polled_at: submittedAt,
+          completed_at: new Date().toISOString(),
+          estimated_cost_usd: 0,
+          error_message: "",
+        })
+        .catch(() => {});
       return json({
         ok: true,
         mode: "incremental",
@@ -100,6 +143,34 @@ export const POST: RequestHandler = async ({ request }) => {
       audit_diff_note: compiled.audit_diff_note || gate.rationale,
     });
     await repo.markPostsFeedbackAudited(feedbackPosts.map((p) => p.id));
+    await repo
+      .createAuditRun({
+        mode: "manual_recompile",
+        status: "completed",
+        batch_id: "",
+        input_file_id: "",
+        output_file_id: "",
+        custom_id: "",
+        model: creds.llmAuditModel,
+        base_url: creds.llmAuditBaseUrl,
+        post_ids: feedbackPosts.map((p) => p.id),
+        feedback_snapshot: feedbackSnapshot,
+        request_payload: {
+          system: PROMPTS.auditGate.system,
+          user: userPrompt,
+          model: creds.llmAuditModel,
+        },
+        gate_result: gate,
+        should_update: true,
+        rationale: compiled.audit_diff_note || gate.rationale,
+        resulting_profile_version: nextProfile.version,
+        submitted_at: submittedAt,
+        last_polled_at: submittedAt,
+        completed_at: new Date().toISOString(),
+        estimated_cost_usd: 0,
+        error_message: "",
+      })
+      .catch(() => {});
 
     return json({ ok: true, mode: "incremental", skipped: false, profile: nextProfile });
   } catch (err) {

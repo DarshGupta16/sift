@@ -14,6 +14,7 @@ const links = [
   { href: "/watchlist", label: "Radar" },
   { href: "/feed", label: "Feed" },
   { href: "/browser", label: "Browser" },
+  { href: "/audits", label: "Audits" },
   { href: "/analytics", label: "Usage" },
   { href: "/settings", label: "Settings" },
 ];

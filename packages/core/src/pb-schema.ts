@@ -1,6 +1,8 @@
 import type PocketBase from "pocketbase";
 import {
   ARTICLE_STATUSES,
+  AUDIT_RUN_MODES,
+  AUDIT_RUN_STATUSES,
   COLLECTIONS,
   COMPILE_MODES,
   FEED_MODES,
@@ -181,6 +183,33 @@ function buildCollectionDefs(sessionCollectionId: string): CollectionDef[] {
       ],
     },
     {
+      name: COLLECTIONS.auditRuns,
+      fields: [
+        { name: "mode", type: "select", values: AUDIT_RUN_MODES, maxSelect: 1, required: true },
+        { name: "status", type: "select", values: AUDIT_RUN_STATUSES, maxSelect: 1, required: true },
+        { name: "batch_id", type: "text" },
+        { name: "input_file_id", type: "text" },
+        { name: "output_file_id", type: "text" },
+        { name: "custom_id", type: "text" },
+        { name: "model", type: "text" },
+        { name: "base_url", type: "text" },
+        { name: "post_ids", type: "json" },
+        { name: "feedback_snapshot", type: "json" },
+        { name: "request_payload", type: "json" },
+        { name: "gate_result", type: "json" },
+        { name: "should_update", type: "bool" },
+        { name: "rationale", type: "text" },
+        { name: "resulting_profile_version", type: "number" },
+        { name: "submitted_at", type: "date" },
+        { name: "last_polled_at", type: "date" },
+        { name: "completed_at", type: "date" },
+        { name: "estimated_cost_usd", type: "number" },
+        { name: "error_message", type: "text" },
+        { name: "created", type: "autodate", onCreate: true, onUpdate: false },
+        { name: "updated", type: "autodate", onCreate: true, onUpdate: true },
+      ],
+    },
+    {
       name: COLLECTIONS.settings,
       fields: [
         { name: "singleton_key", type: "text", required: true },
@@ -291,7 +320,7 @@ async function upsertCollection(pb: PocketBase, def: CollectionDef): Promise<str
 }
 
 /**
- * Idempotently creates/verifies all 9 PocketBase collections with superuser-only (`null`) API rules.
+ * Idempotently creates/verifies all 10 PocketBase collections with superuser-only (`null`) API rules.
  * Caller must already be authenticated as `_superusers`.
  */
 export async function ensurePocketBaseSchema(pb: PocketBase): Promise<void> {

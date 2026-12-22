@@ -39,6 +39,7 @@ export interface AuditBatchState {
   model: string;
   submittedAt: string;
   baseUrl?: string;
+  auditRunId?: string;
   parsedGate?: { should_update: boolean; rationale: string };
 }
 

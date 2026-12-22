@@ -7,6 +7,7 @@ import {
 } from "./constants";
 import { createDefaultSettings } from "./defaults";
 import type {
+  AuditRunRecord,
   BriefRecord,
   ParserMappingRecord,
   PostListFilter,
@@ -474,6 +475,40 @@ export class PocketBaseRepository implements SiftRepository {
       filter: sinceIso ? `created >= "${escapeFilterValue(sinceIso)}"` : undefined,
       sort: "created",
     });
+  }
+
+  async getActiveAuditRun(): Promise<AuditRunRecord | null> {
+    try {
+      return await this.pb
+        .collection(COLLECTIONS.auditRuns)
+        .getFirstListItem<AuditRunRecord>(
+          'mode = "batch" && (status = "validating" || status = "in_progress" || status = "finalizing")',
+          { sort: "-submitted_at" },
+        );
+    } catch (err) {
+      if (isNotFoundError(err)) return null;
+      throw err;
+    }
+  }
+
+  async listAuditRuns(limit = 30): Promise<AuditRunRecord[]> {
+    const result = await this.pb
+      .collection(COLLECTIONS.auditRuns)
+      .getList<AuditRunRecord>(1, limit, { sort: "-submitted_at,-created" });
+    return result.items;
+  }
+
+  async createAuditRun(
+    input: Omit<AuditRunRecord, "id" | "created" | "updated">,
+  ): Promise<AuditRunRecord> {
+    return this.pb.collection(COLLECTIONS.auditRuns).create<AuditRunRecord>(input);
+  }
+
+  async updateAuditRun(
+    id: string,
+    patch: Partial<Omit<AuditRunRecord, "id" | "created" | "updated">>,
+  ): Promise<AuditRunRecord> {
+    return this.pb.collection(COLLECTIONS.auditRuns).update<AuditRunRecord>(id, patch);
   }
 
   /**

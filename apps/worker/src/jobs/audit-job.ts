@@ -1,9 +1,12 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
+  type AuditFeedbackSnapshot,
+  type AuditRunStatus,
   estimateCostUsd,
   llmAuditGateOutputSchema,
   llmProfileOutputSchema,
+  type PostRecord,
   PROMPTS,
   type SiftRepository,
 } from "@sift/core";
@@ -24,6 +27,65 @@ export interface AuditJobResult {
   updatedProfile: boolean;
   newVersion: number | null;
   rationale: string;
+  batchId?: string | null;
+  status?: AuditRunStatus | "idle";
+}
+
+function toFeedbackSnapshot(posts: PostRecord[]): AuditFeedbackSnapshot[] {
+  return posts.map((p) => ({
+    post_id: p.id,
+    author_handle: p.author_handle,
+    url: p.url,
+    feedback: p.feedback,
+    user_note: p.user_note,
+    text: p.text.slice(0, 500),
+    harvested_at: p.harvested_at,
+  }));
+}
+
+function normalizeBatchStatus(status: string): AuditRunStatus {
+  switch (status) {
+    case "validating":
+    case "in_progress":
+    case "finalizing":
+    case "completed":
+    case "failed":
+    case "expired":
+    case "cancelled":
+      return status;
+    case "cancelling":
+      return "in_progress";
+    default:
+      return "failed";
+  }
+}
+
+export async function getPendingAuditBatchState(): Promise<AuditBatchState | null> {
+  return loadBatchState();
+}
+
+export async function pollPendingAuditBatchIfDue(
+  repo: SiftRepository,
+): Promise<AuditJobResult | null> {
+  const pending = await loadBatchState();
+  if (!pending) return null;
+  return runAuditJob(repo);
+}
+
+async function safeUpdateAuditRun(
+  repo: SiftRepository,
+  auditRunId: string | undefined,
+  patch: Parameters<SiftRepository["updateAuditRun"]>[1],
+): Promise<void> {
+  if (!auditRunId) return;
+  try {
+    await repo.updateAuditRun(auditRunId, patch);
+  } catch (err) {
+    console.warn(
+      `[audit-job] failed to update audit_runs record ${auditRunId}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+  }
 }
 
 let inFlightAudit: Promise<AuditJobResult> | null = null;
@@ -194,21 +256,40 @@ async function runAuditJobInner(repo: SiftRepository): Promise<AuditJobResult> {
         batch.status === "in_progress" ||
         batch.status === "finalizing"
       ) {
+        await safeUpdateAuditRun(repo, pending.auditRunId, {
+          status: normalizeBatchStatus(batch.status),
+          last_polled_at: new Date().toISOString(),
+        });
         return {
           feedbackCount: pending.postIds.length,
           updatedProfile: false,
           newVersion: null,
           rationale: `OpenAI audit batch ${pending.batchId} is still ${batch.status}.`,
+          batchId: pending.batchId,
+          status: normalizeBatchStatus(batch.status),
         };
       }
 
       if (batch.status !== "completed" || !batch.output_file_id) {
+        const errorMsg =
+          batch.errors?.data
+            ?.map((e) => e.message)
+            .filter(Boolean)
+            .join("; ") || "";
+        await safeUpdateAuditRun(repo, pending.auditRunId, {
+          status: normalizeBatchStatus(batch.status),
+          last_polled_at: new Date().toISOString(),
+          completed_at: new Date().toISOString(),
+          error_message: errorMsg || `Batch ended with status "${batch.status}".`,
+        });
         await clearBatchState();
         return {
           feedbackCount: pending.postIds.length,
           updatedProfile: false,
           newVersion: null,
           rationale: `OpenAI audit batch ${pending.batchId} ended with status "${batch.status}".`,
+          batchId: pending.batchId,
+          status: normalizeBatchStatus(batch.status),
         };
       }
 
@@ -225,16 +306,32 @@ async function runAuditJobInner(repo: SiftRepository): Promise<AuditJobResult> {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         console.warn(`[audit-job] invalid output for batch ${pending.batchId}: ${message}`);
+        await safeUpdateAuditRun(repo, pending.auditRunId, {
+          status: "failed",
+          output_file_id: batch.output_file_id ?? "",
+          last_polled_at: new Date().toISOString(),
+          completed_at: new Date().toISOString(),
+          error_message: `Invalid batch output: ${message}`,
+        });
         await clearBatchState();
         return {
           feedbackCount: pending.postIds.length,
           updatedProfile: false,
           newVersion: null,
           rationale: `OpenAI audit batch ${pending.batchId} returned invalid output: ${message}`,
+          batchId: pending.batchId,
+          status: "failed",
         };
       }
 
       // Batch API bills at 50% of standard token pricing.
+      const estimatedCostUsd =
+        estimateCostUsd(
+          pending.model,
+          parsedOutput.inputTokens,
+          parsedOutput.outputTokens,
+          settings.model_pricing,
+        ) * 0.5;
       await repo.recordUsage({
         session_id: null,
         provider: "llm",
@@ -242,29 +339,41 @@ async function runAuditJobInner(repo: SiftRepository): Promise<AuditJobResult> {
         operation: "llm_audit_gate",
         input_tokens: parsedOutput.inputTokens,
         output_tokens: parsedOutput.outputTokens,
-        estimated_cost_usd:
-          estimateCostUsd(
-            pending.model,
-            parsedOutput.inputTokens,
-            parsedOutput.outputTokens,
-            settings.model_pricing,
-          ) * 0.5,
+        estimated_cost_usd: estimatedCostUsd,
       });
 
       // @arch-flow-step [AWAIT] Persists parsed gate decision before patching so retries do not re-download or lose the result.
       await saveBatchState({ ...pending, parsedGate: gate });
+      await safeUpdateAuditRun(repo, pending.auditRunId, {
+        status: "completed",
+        output_file_id: batch.output_file_id ?? "",
+        gate_result: gate,
+        should_update: gate.should_update,
+        rationale: gate.rationale,
+        last_polled_at: new Date().toISOString(),
+        estimated_cost_usd: estimatedCostUsd,
+      });
     }
 
     const feedbackPosts = await repo.listUnauditedFeedbackPosts();
     const pendingSet = new Set(pending.postIds);
     const matchedPosts = feedbackPosts.filter((p) => pendingSet.has(p.id));
     if (gate.should_update && matchedPosts.length === 0) {
+      await safeUpdateAuditRun(repo, pending.auditRunId, {
+        status: "completed",
+        gate_result: gate,
+        should_update: gate.should_update,
+        rationale: "Pending audit batch completed, but matching posts are already audited or deleted.",
+        completed_at: new Date().toISOString(),
+      });
       await clearBatchState();
       return {
         feedbackCount: 0,
         updatedProfile: false,
         newVersion: null,
         rationale: "Pending audit batch completed, but matching posts are already audited or deleted.",
+        batchId: pending.batchId,
+        status: "completed",
       };
     }
 
@@ -282,8 +391,16 @@ async function runAuditJobInner(repo: SiftRepository): Promise<AuditJobResult> {
       feedbackItems,
       gate,
     });
+    await safeUpdateAuditRun(repo, pending.auditRunId, {
+      status: "completed",
+      gate_result: gate,
+      should_update: gate.should_update,
+      rationale: result.rationale,
+      resulting_profile_version: result.newVersion,
+      completed_at: new Date().toISOString(),
+    });
     await clearBatchState();
-    return result;
+    return { ...result, batchId: pending.batchId, status: "completed" };
   }
 
   // @arch-flow-step [AWAIT] Loads unaudited feedback posts; exits early when none exist.
@@ -333,14 +450,49 @@ async function runAuditJobInner(repo: SiftRepository): Promise<AuditJobResult> {
       completionWindow: "24h",
     });
 
+    const submittedAt = new Date().toISOString();
+    const normalizedStatus = normalizeBatchStatus(batch.status);
+    let auditRunId: string | undefined;
+    try {
+      const createdRun = await repo.createAuditRun({
+        mode: "batch",
+        status: normalizedStatus,
+        batch_id: batch.id,
+        input_file_id: uploaded.id,
+        output_file_id: "",
+        custom_id: customId,
+        model: credentials.llmAuditModel,
+        base_url: credentials.llmAuditBaseUrl,
+        post_ids: postIds,
+        feedback_snapshot: toFeedbackSnapshot(feedbackPosts),
+        request_payload: line as unknown as Record<string, unknown>,
+        gate_result: null,
+        should_update: false,
+        rationale: "",
+        resulting_profile_version: null,
+        submitted_at: submittedAt,
+        last_polled_at: submittedAt,
+        completed_at: null,
+        estimated_cost_usd: 0,
+        error_message: "",
+      });
+      auditRunId = createdRun.id;
+    } catch (err) {
+      console.warn(
+        "[audit-job] failed to persist audit_runs record for new batch:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+
     await saveBatchState({
       batchId: batch.id,
       inputFileId: uploaded.id,
       customId,
       postIds,
       model: credentials.llmAuditModel,
-      submittedAt: new Date().toISOString(),
+      submittedAt,
       baseUrl: credentials.llmAuditBaseUrl,
+      auditRunId,
     });
 
     return {
@@ -348,18 +500,22 @@ async function runAuditJobInner(repo: SiftRepository): Promise<AuditJobResult> {
       updatedProfile: false,
       newVersion: null,
       rationale: `Submitted OpenAI audit batch ${batch.id} (${batch.status}).`,
+      batchId: batch.id,
+      status: normalizedStatus,
     };
   }
 
+  const submittedAt = new Date().toISOString();
+  const userPrompt = PROMPTS.auditGate.buildUser(profile.human_summary, feedbackItems);
   const gate = await llm.callStructured({
     slot: "audit",
     operation: "llm_audit_gate",
     system: PROMPTS.auditGate.system,
-    user: PROMPTS.auditGate.buildUser(profile.human_summary, feedbackItems),
+    user: userPrompt,
     schema: llmAuditGateOutputSchema,
   });
 
-  return await applyAuditGateDecision({
+  const result = await applyAuditGateDecision({
     repo,
     llm,
     profile,
@@ -367,4 +523,40 @@ async function runAuditJobInner(repo: SiftRepository): Promise<AuditJobResult> {
     feedbackItems,
     gate,
   });
+
+  try {
+    await repo.createAuditRun({
+      mode: "direct",
+      status: "completed",
+      batch_id: "",
+      input_file_id: "",
+      output_file_id: "",
+      custom_id: "",
+      model: credentials.llmAuditModel,
+      base_url: credentials.llmAuditBaseUrl,
+      post_ids: postIds,
+      feedback_snapshot: toFeedbackSnapshot(feedbackPosts),
+      request_payload: {
+        system: PROMPTS.auditGate.system,
+        user: userPrompt,
+        model: credentials.llmAuditModel,
+      },
+      gate_result: gate,
+      should_update: gate.should_update,
+      rationale: result.rationale,
+      resulting_profile_version: result.newVersion,
+      submitted_at: submittedAt,
+      last_polled_at: submittedAt,
+      completed_at: new Date().toISOString(),
+      estimated_cost_usd: 0,
+      error_message: "",
+    });
+  } catch (err) {
+    console.warn(
+      "[audit-job] failed to persist direct audit_runs record:",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
+  return { ...result, status: "completed" };
 }

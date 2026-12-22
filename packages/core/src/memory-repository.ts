@@ -1,6 +1,7 @@
 import type { PostSource, TargetEndpoint } from "./constants";
 import { createDefaultSettings } from "./defaults";
 import type {
+  AuditRunRecord,
   BriefRecord,
   ParserMappingRecord,
   PostListFilter,
@@ -30,6 +31,7 @@ export class MemoryRepository implements SiftRepository {
   private sessions = new Map<string, SessionRecord>();
   private parserMappings: ParserMappingRecord[] = [];
   private usageLogs: UsageLogRecord[] = [];
+  private auditRuns: AuditRunRecord[] = [];
 
   constructor(initialTimezone = "UTC") {
     this.settings = { id: this.nextId("settings"), ...createDefaultSettings(initialTimezone) };
@@ -377,6 +379,54 @@ export class MemoryRepository implements SiftRepository {
       .filter((l) => (sinceIso ? l.created >= sinceIso : true))
       .sort((a, b) => a.created.localeCompare(b.created))
       .map((l) => structuredClone(l));
+  }
+
+  async getActiveAuditRun(): Promise<AuditRunRecord | null> {
+    const active = this.auditRuns
+      .filter(
+        (r) =>
+          r.mode === "batch" &&
+          (r.status === "validating" || r.status === "in_progress" || r.status === "finalizing"),
+      )
+      .sort((a, b) => b.submitted_at.localeCompare(a.submitted_at))[0];
+    return active ? structuredClone(active) : null;
+  }
+
+  async listAuditRuns(limit = 30): Promise<AuditRunRecord[]> {
+    return [...this.auditRuns]
+      .sort((a, b) => (b.submitted_at || b.created).localeCompare(a.submitted_at || a.created))
+      .slice(0, limit)
+      .map((r) => structuredClone(r));
+  }
+
+  async createAuditRun(
+    input: Omit<AuditRunRecord, "id" | "created" | "updated">,
+  ): Promise<AuditRunRecord> {
+    const now = new Date().toISOString();
+    const created: AuditRunRecord = {
+      ...structuredClone(input),
+      id: this.nextId("audit"),
+      created: now,
+      updated: now,
+    };
+    this.auditRuns.push(created);
+    return structuredClone(created);
+  }
+
+  async updateAuditRun(
+    id: string,
+    patch: Partial<Omit<AuditRunRecord, "id" | "created" | "updated">>,
+  ): Promise<AuditRunRecord> {
+    const index = this.auditRuns.findIndex((r) => r.id === id);
+    if (index < 0) throw new Error(`Audit run not found: ${id}`);
+    const updated: AuditRunRecord = {
+      ...this.auditRuns[index],
+      ...structuredClone(patch),
+      id,
+      updated: new Date().toISOString(),
+    };
+    this.auditRuns[index] = updated;
+    return structuredClone(updated);
   }
 
   async pruneExpiredData(

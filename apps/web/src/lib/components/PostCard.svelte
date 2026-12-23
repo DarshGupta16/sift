@@ -73,165 +73,140 @@ async function saveNote() {
 }
 
 let postHref = $derived(safeHref(post.url));
+let externalLinks = $derived(
+  post.external_urls
+    .slice(0, 3)
+    .map((url) => ({ url, href: safeHref(url) }))
+    .filter((link): link is { url: string; href: string } => link.href !== null),
+);
 
 let hasLongContent = $derived(
   post.text.length > 360 || Boolean(post.article_text) || Boolean(post.quoted_text),
 );
-let displayText = $derived(
-  !expanded && post.text.length > 420 ? `${post.text.slice(0, 420)}…` : post.text,
-);
 </script>
 
-<article class="border-b sift-rule py-6">
-  <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-      <span class="font-medium text-sm" style="color: var(--sift-ink);">
+<article class="card post-card">
+  <div class="card-top">
+    <div class="author-line">
+      <span class="author-name">
         {post.author_name || post.author_handle}
       </span>
-      <span class="font-mono text-xs" style="color: var(--sift-muted);">
+      <span class="author-handle">
         @{post.author_handle}
       </span>
       {#if post.posted_at}
-        <span class="font-mono text-xs" style="color: var(--sift-muted);">
+        <span class="author-date">
           · {formatShortDate(post.posted_at, timeZone)}
         </span>
       {/if}
     </div>
 
-    <div class="flex flex-wrap items-center gap-1.5">
+    <div class="badges">
       {#if post.is_promoted}
-        <span
-          class="font-mono text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded border"
-          style="color: var(--sift-amber); border-color: var(--sift-amber); background-color: var(--sift-amber-soft);"
-        >
-          Promoted
-        </span>
+        <span class="badge promoted">Promoted</span>
       {/if}
       {#if post.is_breaking_news >= 0.7}
-        <span
-          class="font-mono text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded border"
-          style="color: var(--sift-accent); border-color: var(--sift-accent); background-color: var(--sift-accent-soft);"
-        >
-          Breaking
-        </span>
+        <span class="badge breaking">Breaking</span>
       {/if}
       {#if post.is_thread}
-        <span
-          class="font-mono text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded border sift-rule"
-          style="color: var(--sift-muted); background-color: var(--sift-tint);"
-        >
+        <span class="badge thread">
           Thread{post.thread_post_count > 1 ? ` · ${post.thread_post_count}` : ""}
         </span>
       {/if}
-      <span class="font-mono text-xs pl-1" style="color: var(--sift-muted);" title="Relevance score">
-        {formatPct(post.relevance)}
-      </span>
-      <span class="font-mono text-[11px]" style="color: var(--sift-muted);" title="Substance score (0–2)">
-        S{post.substance_score.toFixed(1)}
-      </span>
+      <span class="score" title="Relevance score">{formatPct(post.relevance)}</span>
+      <span class="score" title="Substance score (0–2)">S{post.substance_score.toFixed(1)}</span>
     </div>
   </div>
 
   {#if highlightReason}
-    <p class="font-serif italic text-sm mb-2" style="color: var(--sift-accent);">
-      {highlightReason}
-    </p>
+    <p class="reason">{highlightReason}</p>
   {/if}
 
   {#if matchedRuleLabels.length > 0}
-    <div class="flex flex-wrap gap-1.5 mb-2">
+    <div class="rule-row">
       {#each matchedRuleLabels as label}
-        <span class="font-mono text-[11px] px-2 py-0.5 rounded-full sift-tint" style="color: var(--sift-ink);">
-          {label}
-        </span>
+        <span class="rule-chip">{label}</span>
       {/each}
     </div>
   {/if}
 
-  <p class="text-[15px] leading-relaxed whitespace-pre-line" style="color: var(--sift-ink);">
-    {displayText}
-  </p>
+  <div class="card-body">
+    <p class="card-text {expanded ? '' : 'clamped'}">{post.text}</p>
 
-  {#if expanded && post.quoted_text}
-    <blockquote class="mt-3 border-l-2 pl-3.5 text-sm leading-relaxed whitespace-pre-line" style="border-color: var(--sift-hairline); color: var(--sift-muted);">
-      {post.quoted_text}
-    </blockquote>
-  {/if}
+    {#if expanded && post.quoted_text}
+      <blockquote class="quoted">
+        <span class="label">Quoted post</span>
+        <p>{post.quoted_text}</p>
+      </blockquote>
+    {/if}
 
-  {#if expanded && post.article_text}
-    <div class="mt-3 rounded border sift-rule p-4 text-sm leading-relaxed max-h-72 overflow-y-auto sift-tint">
-      <div class="font-mono text-[10px] uppercase tracking-wider mb-1.5" style="color: var(--sift-muted);">
-        Extracted article
+    {#if expanded && post.article_text}
+      <div class="article-box">
+        <span class="label">Extracted article</span>
+        <p>{post.article_text.slice(0, 3200)}</p>
       </div>
-      <p class="whitespace-pre-line">{post.article_text.slice(0, 3200)}</p>
-    </div>
-  {/if}
+    {/if}
 
-  {#if post.external_urls.length > 0}
-    <div class="mt-2.5 flex flex-wrap gap-3">
-      {#each post.external_urls.slice(0, 3) as url}
-        {@const href = safeHref(url)}
-        {#if href}
-          <a
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="font-mono text-xs underline underline-offset-2 truncate max-w-xs"
-            style="color: var(--sift-accent);"
-          >
-            {url.replace(/^https?:\/\//, "")}
+    {#if externalLinks.length > 0}
+      <div class="feed-links">
+        {#each externalLinks as link (link.href)}
+          <a href={link.href} target="_blank" rel="noopener noreferrer">
+            {link.url.replace(/^https?:\/\//, "")}
           </a>
-        {/if}
-      {/each}
-    </div>
-  {/if}
+        {/each}
+      </div>
+    {/if}
+  </div>
 
-  <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
-    <div class="flex items-center gap-1.5">
+  <div class="card-footer">
+    <div class="actions">
       <button
         type="button"
+        class="chip-btn keep {post.feedback === 'up' ? 'active' : ''}"
         disabled={saving}
         onclick={() => toggleFeedback("up")}
-        class="sift-btn-secondary font-mono text-xs px-2 py-1 rounded"
-        style={post.feedback === "up" ? "border-color: var(--sift-green); color: var(--sift-green); background-color: var(--sift-green-soft);" : ""}
+        aria-pressed={post.feedback === "up"}
+        title="Keep — more like this"
       >
         ↑ Keep
       </button>
       <button
         type="button"
+        class="chip-btn less {post.feedback === 'down' ? 'active' : ''}"
         disabled={saving}
         onclick={() => toggleFeedback("down")}
-        class="sift-btn-secondary font-mono text-xs px-2 py-1 rounded"
-        style={post.feedback === "down" ? "border-color: var(--sift-accent); color: var(--sift-accent); background-color: var(--sift-accent-soft);" : ""}
+        aria-pressed={post.feedback === "down"}
+        title="Less — fewer like this"
       >
         ↓ Less
       </button>
       <button
         type="button"
+        class="chip-btn note {post.user_note ? 'has-note' : ''}"
         onclick={() => (noteOpen = !noteOpen)}
-        class="sift-btn-secondary font-mono text-xs px-2 py-1 rounded"
-        style={post.user_note ? "border-color: var(--sift-ink);" : ""}
+        title="Add a private note"
       >
         {post.user_note ? "Note saved" : "Note"}
       </button>
       <button
         type="button"
+        class="chip-btn pin {post.pinned ? 'active' : ''}"
         disabled={saving}
         onclick={togglePin}
-        class="sift-btn-secondary font-mono text-xs px-2 py-1 rounded"
-        style={post.pinned ? "border-color: var(--sift-amber); color: var(--sift-amber); background-color: var(--sift-amber-soft);" : ""}
+        aria-pressed={post.pinned}
+        title="Pin"
       >
-        {post.pinned ? "Pinned" : "Pin"}
+        Pin
       </button>
     </div>
 
-    <div class="flex items-center gap-3">
+    <div class="meta-actions">
       {#if hasLongContent}
         <button
           type="button"
+          class="linkish"
           onclick={() => (expanded = !expanded)}
-          class="font-mono text-xs underline underline-offset-2"
-          style="color: var(--sift-muted);"
+          aria-expanded={expanded}
         >
           {expanded ? "Collapse" : "Expand"}
         </button>
@@ -241,8 +216,7 @@ let displayText = $derived(
           href={postHref}
           target="_blank"
           rel="noopener noreferrer"
-          class="font-mono text-xs underline underline-offset-2"
-          style="color: var(--sift-muted);"
+          class="linkish"
         >
           Original ↗
         </a>
@@ -251,25 +225,22 @@ let displayText = $derived(
   </div>
 
   {#if saveError}
-    <p class="mt-2 text-xs font-mono" style="color: var(--sift-accent);">{saveError}</p>
+    <p class="feed-save-error" role="alert">{saveError}</p>
   {/if}
 
   {#if noteOpen}
-    <div class="mt-3 flex gap-2">
+    <div class="feed-note">
       <input
         type="text"
         bind:value={noteDraft}
         placeholder="Why does this match or miss your taste?"
-        class="sift-input flex-1 rounded px-3 py-1.5 text-sm"
+        aria-label="Private note"
+        class="sift-input"
       />
-      <button
-        type="button"
-        disabled={saving}
-        onclick={saveNote}
-        class="sift-btn-primary rounded px-3 py-1.5 text-xs font-medium"
-      >
+      <button type="button" disabled={saving} onclick={saveNote} class="sift-btn-primary">
         Save
       </button>
+      <button type="button" onclick={() => (noteOpen = false)} class="linkish">Cancel</button>
     </div>
   {/if}
 </article>

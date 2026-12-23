@@ -75,14 +75,16 @@ async function deleteRule(id: string) {
           No posts currently match your enabled Watchlist rules.
         </p>
       {:else}
-        {#each data.matchedPosts as entry (entry.post.id)}
-          <PostCard
-            post={entry.post}
-            timeZone={data.timeZone}
-            matchedRuleLabels={entry.matches.map((m) => `${m.slug} · ${Math.round(m.prob * 100)}%`)}
-            onUpdate={() => void invalidateAll()}
-          />
-        {/each}
+        <div class="feed-list">
+          {#each data.matchedPosts as entry (entry.post.id)}
+            <PostCard
+              post={entry.post}
+              timeZone={data.timeZone}
+              matchedRuleLabels={entry.matches.map((m) => `${m.slug} · ${Math.round(m.prob * 100)}%`)}
+              onUpdate={() => void invalidateAll()}
+            />
+          {/each}
+        </div>
       {/if}
     </section>
 

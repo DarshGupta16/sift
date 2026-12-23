@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sift — Feed Redesign Prototype</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (() => {
+        try {
+          const param = new URLSearchParams(location.search).get("theme");
+          const saved = localStorage.getItem("sift-theme");
+          const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+          const theme =
+            param === "dark" || param === "light"
+              ? param
+              : saved === "dark" || saved === "light"
+                ? saved
+                : prefersDark
+                  ? "dark"
+                  : "light";
+          document.documentElement.setAttribute("data-theme", theme);
+        } catch {
+          document.documentElement.setAttribute("data-theme", "light");
+        }
+      })();
+    </script>
+    <link rel="stylesheet" href="./feed-redesign.css" />
+  </head>
+  <body>
+    <header class="site-nav">
+      <div class="site-nav-inner">
+        <div class="nav-left">
+          <a href="#" class="logo" aria-label="Sift home">Sift<span>.</span></a>
+          <nav class="nav-links" aria-label="Primary">
+            <a href="#" class="nav-link">Edition</a>
+            <a href="#" class="nav-link">Radar</a>
+            <a href="#" class="nav-link is-active" aria-current="page">Feed</a>
+            <a href="#" class="nav-link">Browser</a>
+            <a href="#" class="nav-link">Audits</a>
+            <a href="#" class="nav-link">Usage</a>
+            <a href="#" class="nav-link">Settings</a>
+          </nav>
+        </div>
+        <div class="nav-actions">
+          <a href="#" class="status-pill" title="Live stream connected">
+            <span class="status-dot"></span>
+            <span>Live</span>
+          </a>
+          <button type="button" id="themeToggle" class="sift-btn-secondary theme-toggle" aria-label="Switch to Warm Paper light theme" title="Warm Paper (light)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <nav class="nav-links-mobile" aria-label="Mobile">
+        <a href="#" class="nav-link">Edition</a>
+        <a href="#" class="nav-link">Radar</a>
+        <a href="#" class="nav-link is-active" aria-current="page">Feed</a>
+        <a href="#" class="nav-link">Browser</a>
+        <a href="#" class="nav-link">Audits</a>
+        <a href="#" class="nav-link">Usage</a>
+        <a href="#" class="nav-link">Settings</a>
+      </nav>
+    </header>
+
+    <main class="layout layout-a page-wrap">
+      <header class="page-head">
+        <div>
+          <p class="eyebrow">Curated Reading Stream · Dec 23</p>
+          <h1 class="title">Feed</h1>
+        </div>
+        <div class="head-actions">
+          <span class="updated">Updated 14:32 · 12 harvested</span>
+          <button type="button" class="btn-secondary" id="resetFilters">Reset Filters</button>
+        </div>
+      </header>
+
+      <div class="grid-12">
+        <section class="col-8 feed-stream" aria-labelledby="stream-title">
+          <div class="section-head accent">
+            <div class="head-left">
+              <h2 id="stream-title">Latest Reading</h2>
+              <span class="section-sub">Ranked by relevance</span>
+            </div>
+            <span class="feed-count" id="shownCount">Showing 10 of 12</span>
+          </div>
+
+          <div class="feed-list" id="cards"></div>
+
+          <div class="sift-surface feed-empty" id="emptyState" hidden>
+            <p class="eyebrow">No matches</p>
+            <h3>Nothing clears this bar.</h3>
+            <p>No posts match these controls. Ease the relevance threshold, widen the item limit, or switch off pinned-only.</p>
+            <button type="button" class="btn-secondary" id="emptyReset">Reset Filters</button>
+          </div>
+
+          <footer class="brief-foot">
+            <span id="streamFoot">12 posts harvested</span>
+            <span>·</span>
+            <span>Ranked by compiled taste profile</span>
+            <span>·</span>
+            <span>Mock data for design review</span>
+          </footer>
+        </section>
+
+        <aside class="col-4 feed-rail">
+          <section class="sift-surface filter-panel" aria-labelledby="filters-title">
+            <div class="filter-panel-head">
+              <p class="eyebrow">Reading Controls</p>
+              <h2 id="filters-title">Refine the Stream</h2>
+            </div>
+
+            <div class="control-group">
+              <div class="control-head">
+                <label for="threshold">Min relevance</label>
+                <output class="control-value" id="thresholdVal" for="threshold">75%</output>
+              </div>
+              <input class="range" id="threshold" type="range" min="0" max="95" step="5" value="75" />
+            </div>
+
+            <div class="control-group">
+              <div class="control-head">
+                <label for="limit">Max items</label>
+                <output class="control-value" id="limitVal" for="limit">10</output>
+              </div>
+              <input class="range" id="limit" type="range" min="5" max="150" step="5" value="10" />
+            </div>
+
+            <div class="control-divider"></div>
+
+            <div class="control-group">
+              <span class="control-label">View</span>
+              <div class="chip-row">
+                <button type="button" class="chip-btn pin" id="pinnedOnly" aria-pressed="false">
+                  Pinned only (1)
+                </button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <span class="control-label">Sort</span>
+              <div class="chip-row" role="group" aria-label="Sort order">
+                <button type="button" class="chip-btn active" data-sort="relevance" aria-pressed="true">
+                  Relevance
+                </button>
+                <button type="button" class="chip-btn" data-sort="newest" aria-pressed="false">
+                  Newest
+                </button>
+              </div>
+            </div>
+
+            <div class="control-divider"></div>
+
+            <p class="panel-note">
+              Cutoffs start from Settings. Adjustments here only affect this view.
+            </p>
+          </section>
+
+          <section class="watchlist harvest-panel" aria-labelledby="harvest-title">
+            <div class="watchlist-head">
+              <h2 id="harvest-title">Today's Harvest</h2>
+              <a href="#" class="view-all">Edition →</a>
+            </div>
+            <ul class="stat-list" id="harvestList"></ul>
+            <p class="rail-note">Radar matches bypass the relevance cutoff automatically.</p>
+          </section>
+        </aside>
+      </div>
+    </main>
+
+    <script src="./feed-redesign.js"></script>
+  </body>
+</html>

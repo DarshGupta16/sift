@@ -23,21 +23,24 @@ function isActive(href: string): boolean {
   if (href === "/") return page.url.pathname === "/";
   return page.url.pathname.startsWith(href);
 }
+
+let statusLabel = $derived(isRunning ? "Harvesting" : liveConnected ? "Live" : "Idle");
+let statusDotColor = $derived(
+  isRunning ? "var(--sift-accent)" : liveConnected ? "var(--sift-green)" : "var(--sift-muted)",
+);
 </script>
 
-<header class="border-b sift-rule sticky top-0 z-30" style="background-color: var(--sift-canvas);">
-  <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3.5 sm:px-8">
-    <div class="flex items-baseline gap-6 min-w-0">
-      <a href="/" class="font-serif text-2xl font-medium tracking-tight shrink-0" style="color: var(--sift-ink);">
-        Sift<span style="color: var(--sift-accent);">.</span>
-      </a>
+<header class="site-nav">
+  <div class="site-nav-inner">
+    <div class="nav-left">
+      <a href="/" class="logo">Sift<span>.</span></a>
 
-      <nav class="hidden md:flex items-center gap-5" aria-label="Primary">
+      <nav class="nav-links" aria-label="Primary">
         {#each links as link}
           <a
             href={link.href}
-            class="text-sm transition-colors py-1 border-b-2 {isActive(link.href) ? 'font-medium' : ''}"
-            style="color: {isActive(link.href) ? 'var(--sift-ink)' : 'var(--sift-muted)'}; border-color: {isActive(link.href) ? 'var(--sift-accent)' : 'transparent'};"
+            class="nav-link {isActive(link.href) ? 'is-active' : ''}"
+            aria-current={isActive(link.href) ? "page" : undefined}
           >
             {link.label}
           </a>
@@ -45,29 +48,25 @@ function isActive(href: string): boolean {
       </nav>
     </div>
 
-    <div class="flex items-center gap-3 shrink-0">
+    <div class="nav-actions">
       <a
         href="/browser"
-        class="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider px-2.5 py-1 rounded-full border sift-rule"
-        style="color: var(--sift-muted);"
+        class="status-pill"
         title={isRunning ? "Harvester session running" : liveConnected ? "Live stream connected" : "Idle"}
       >
-        <span
-          class="h-1.5 w-1.5 rounded-full"
-          style="background-color: {isRunning ? 'var(--sift-accent)' : liveConnected ? 'var(--sift-green)' : 'var(--sift-muted)'};"
-        ></span>
-        <span>{isRunning ? "Harvesting" : liveConnected ? "Live" : "Idle"}</span>
+        <span class="status-dot" style="background-color: {statusDotColor};"></span>
+        <span>{statusLabel}</span>
       </a>
       <ThemeToggle />
     </div>
   </div>
 
-  <nav class="flex md:hidden items-center gap-4 overflow-x-auto border-t sift-rule px-5 py-2" aria-label="Mobile">
+  <nav class="nav-links-mobile" aria-label="Mobile">
     {#each links as link}
       <a
         href={link.href}
-        class="text-xs whitespace-nowrap py-0.5 border-b {isActive(link.href) ? 'font-medium' : ''}"
-        style="color: {isActive(link.href) ? 'var(--sift-ink)' : 'var(--sift-muted)'}; border-color: {isActive(link.href) ? 'var(--sift-accent)' : 'transparent'};"
+        class="nav-link {isActive(link.href) ? 'is-active' : ''}"
+        aria-current={isActive(link.href) ? "page" : undefined}
       >
         {link.label}
       </a>

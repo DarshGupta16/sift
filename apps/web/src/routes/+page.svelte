@@ -1,6 +1,6 @@
 <script lang="ts">
 import { invalidateAll } from "$app/navigation";
-import PostCard from "$lib/components/PostCard.svelte";
+import FocusCarousel from "$lib/components/FocusCarousel.svelte";
 import { formatShortDate, safeHref } from "$lib/format";
 
 let { data } = $props();
@@ -27,26 +27,22 @@ async function regenerateBrief() {
 }
 </script>
 
-<div class="mx-auto max-w-6xl px-5 py-8 sm:px-8 sm:py-10 space-y-10">
-  <header class="flex flex-wrap items-end justify-between gap-4 border-b sift-rule pb-5">
+<div class="layout layout-a mx-auto max-w-6xl px-5 py-8 sm:px-8 sm:py-10">
+  <header class="page-head">
     <div>
-      <p class="font-mono text-xs uppercase tracking-widest mb-1" style="color: var(--sift-muted);">
-        Daily Edition · {data.briefDate}
-      </p>
-      <h1 class="font-serif text-4xl font-medium tracking-tight">Main Focus</h1>
+      <p class="eyebrow">Daily Edition · {data.briefDateLabel}</p>
+      <h1 class="title">Today's Edition</h1>
     </div>
 
-    <div class="flex items-center gap-3">
+    <div class="head-actions">
       {#if data.brief?.updated}
-        <span class="font-mono text-xs" style="color: var(--sift-muted);">
-          Updated {formatShortDate(data.brief.updated, data.timeZone)}
-        </span>
+        <span class="updated">Updated {formatShortDate(data.brief.updated, data.timeZone)}</span>
       {/if}
       <button
         type="button"
         disabled={regenerating}
         onclick={regenerateBrief}
-        class="sift-btn-secondary rounded px-3.5 py-1.5 text-xs font-mono uppercase tracking-wider"
+        class="btn-secondary"
       >
         {regenerating ? "Synthesizing…" : "Regenerate Brief"}
       </button>
@@ -54,7 +50,10 @@ async function regenerateBrief() {
   </header>
 
   {#if regenError}
-    <p class="text-sm rounded border px-4 py-2.5" style="color: var(--sift-accent); border-color: var(--sift-accent); background-color: var(--sift-accent-soft);">
+    <p
+      class="text-sm rounded border px-4 py-2.5 mb-8"
+      style="color: var(--sift-accent); border-color: var(--sift-accent); background-color: var(--sift-accent-soft);"
+    >
       {regenError}
     </p>
   {/if}
@@ -75,65 +74,59 @@ async function regenerateBrief() {
       </div>
     </section>
   {:else}
-    <div class="grid gap-10 lg:grid-cols-12">
-      <div class="lg:col-span-8 space-y-10">
-        {#if data.focusPosts.length > 0}
-          <section>
-            <div>
-              {#each data.focusPosts as entry (entry.post_id)}
-                <PostCard
-                  post={entry.post}
-                  timeZone={data.timeZone}
-                  highlightReason={`${entry.category} — ${entry.reason}`}
-                  onUpdate={() => void invalidateAll()}
-                />
-              {/each}
-            </div>
-          </section>
-        {/if}
-
+    <div class="grid-12">
+      <div class="col-8">
         {#if data.briefHtml}
-          <section class="max-w-3xl pt-2">
-            <h2 class="font-serif text-3xl font-medium border-b sift-rule pb-3 mb-5">
-              Daily Brief
-            </h2>
+          <section aria-labelledby="brief-title">
+            <div class="section-head brief-head">
+              <div class="head-left">
+                <h2 id="brief-title">Daily Brief</h2>
+                {#if data.brief?.corpus_count}
+                  <span class="section-sub">{data.brief.corpus_count} posts in today's corpus</span>
+                {/if}
+              </div>
+            </div>
             <div class="sift-prose">
               {@html data.briefHtml}
+            </div>
+            <div class="brief-foot">
+              <span>{data.focusPosts.length} focus posts selected</span>
+              <span>·</span>
+              <span>Compiled from today's harvest</span>
             </div>
           </section>
         {/if}
       </div>
 
-      <aside class="lg:col-span-4 space-y-6">
-        <div class="border-t-2 pt-4 space-y-4" style="border-color: var(--sift-accent);">
-          <div class="flex items-baseline justify-between">
-            <h2 class="font-serif text-xl font-medium">Watchlist Highlights</h2>
-            <a href="/watchlist" class="font-mono text-xs underline underline-offset-2" style="color: var(--sift-muted);">
-              View all →
-            </a>
+      <aside class="col-4">
+        {#if data.focusPosts.length > 0}
+          <FocusCarousel entries={data.focusPosts} timeZone={data.timeZone} />
+        {/if}
+
+        <section class="watchlist" aria-labelledby="watchlist-title">
+          <div class="watchlist-head">
+            <h2 id="watchlist-title">Watchlist Highlights</h2>
+            <a href="/watchlist" class="view-all">View all →</a>
           </div>
 
           {#if (data.brief?.watchlist_highlights?.length ?? 0) === 0}
-            <p class="text-sm" style="color: var(--sift-muted);">
+            <p class="text-sm mt-4" style="color: var(--sift-muted);">
               No watchlist triggers surfaced in today's brief.
             </p>
           {:else}
-            <ul class="divide-y sift-rule">
+            <ul class="watch-list">
               {#each data.brief?.watchlist_highlights ?? [] as item}
-                <li class="py-3 space-y-1">
-                  <p class="text-sm font-medium leading-snug">{item.title}</p>
+                <li>
+                  <p class="w-title">{item.title}</p>
                   {#if item.deadline}
-                    <p class="font-mono text-xs" style="color: var(--sift-amber);">
-                      Deadline: {item.deadline}
-                    </p>
+                    <p class="w-deadline">Deadline: {item.deadline}</p>
                   {/if}
                   {#if safeHref(item.signup_url)}
                     <a
+                      class="w-link"
                       href={safeHref(item.signup_url)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      class="font-mono text-xs underline underline-offset-2 inline-block"
-                      style="color: var(--sift-accent);"
                     >
                       Signup link ↗
                     </a>
@@ -142,7 +135,7 @@ async function regenerateBrief() {
               {/each}
             </ul>
           {/if}
-        </div>
+        </section>
       </aside>
     </div>
   {/if}

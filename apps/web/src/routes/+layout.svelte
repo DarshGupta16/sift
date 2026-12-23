@@ -65,7 +65,28 @@ $effect(() => {
 });
 
 let isOnboarding = $derived(page.url.pathname.startsWith("/onboarding"));
+let currentPageTitle = $derived(
+  page.url.pathname.startsWith("/onboarding")
+    ? "First-Run Setup"
+    : page.url.pathname.startsWith("/watchlist")
+      ? "Watchlist"
+      : page.url.pathname.startsWith("/settings")
+        ? "Settings"
+        : page.url.pathname.startsWith("/analytics")
+          ? "Usage & Cost"
+          : page.url.pathname.startsWith("/feed")
+            ? "Feed"
+            : page.url.pathname.startsWith("/browser")
+              ? "Browser"
+              : page.url.pathname.startsWith("/audits")
+                ? "Audits"
+                : "Today's Edition"
+);
 </script>
+
+<svelte:head>
+  <title>{currentPageTitle} — Sift</title>
+</svelte:head>
 
 <div class="min-h-screen flex flex-col">
   {#if !isOnboarding}

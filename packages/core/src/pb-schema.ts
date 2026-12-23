@@ -24,6 +24,7 @@ interface FieldDef {
   collectionId?: string;
   cascadeDelete?: boolean;
   maxSelect?: number;
+  max?: number;
   onCreate?: boolean;
   onUpdate?: boolean;
 }
@@ -144,7 +145,7 @@ function buildCollectionDefs(sessionCollectionId: string): CollectionDef[] {
           maxSelect: 1,
         },
         { name: "main_focus", type: "json" },
-        { name: "daily_summary_md", type: "text" },
+        { name: "daily_summary_md", type: "text", max: 20000 },
         { name: "watchlist_highlights", type: "json" },
         { name: "corpus_count", type: "number" },
         { name: "updated", type: "autodate", onCreate: true, onUpdate: true },
@@ -290,6 +291,15 @@ async function upsertCollection(pb: PocketBase, def: CollectionDef): Promise<str
           fieldsChanged = true;
           return { ...field, values: [...currentValues, ...missingValues] };
         }
+      }
+      if (
+        defField &&
+        defField.type === "text" &&
+        defField.max !== undefined &&
+        field.max !== defField.max
+      ) {
+        fieldsChanged = true;
+        return { ...field, max: defField.max };
       }
       return field;
     });

@@ -1,4 +1,5 @@
 <script lang="ts">
+import { onMount } from "svelte";
 import { invalidateAll } from "$app/navigation";
 import FocusCarousel from "$lib/components/FocusCarousel.svelte";
 import { formatShortDate, safeHref } from "$lib/format";
@@ -7,6 +8,94 @@ let { data } = $props();
 
 let regenerating = $state(false);
 let regenError = $state("");
+
+interface TweetPreview {
+  author_name: string;
+  author_handle: string;
+  text: string;
+  posted_at: string;
+}
+
+interface ActivePreview extends TweetPreview {
+  top: number;
+  left: number;
+  above: boolean;
+}
+
+let tweetPreview = $state<ActivePreview | null>(null);
+
+function previewAnchor(event: Event): HTMLAnchorElement | null {
+  const target = event.target;
+  if (!(target instanceof Element)) return null;
+  const anchor = target.closest("a");
+  if (!(anchor instanceof HTMLAnchorElement)) return null;
+  if (!anchor.closest(".sift-prose")) return null;
+  return anchor;
+}
+
+function tweetIdFromHref(href: string): string | null {
+  const match = href.match(/(?:x|twitter)\.com\/[^/]+\/status\/(\d+)/i);
+  return match ? match[1] : null;
+}
+
+function showTweetPreview(event: Event) {
+  const anchor = previewAnchor(event);
+  if (!anchor) return;
+  const id = tweetIdFromHref(anchor.href);
+  const post = id ? data.tweetPreviews[id] : undefined;
+  if (!post) {
+    tweetPreview = null;
+    return;
+  }
+  const rect = anchor.getBoundingClientRect();
+  const boxWidth = Math.min(340, window.innerWidth - 24);
+  const left = Math.min(Math.max(12, rect.left), window.innerWidth - boxWidth - 12);
+  const estimatedHeight = 140;
+  const above =
+    rect.bottom + 8 + estimatedHeight > window.innerHeight && rect.top - 8 - estimatedHeight > 0;
+  tweetPreview = {
+    ...post,
+    above,
+    left,
+    top: above ? rect.top - 8 : rect.bottom + 8,
+  };
+}
+
+function hideTweetPreview(event: Event) {
+  const anchor = previewAnchor(event);
+  const related = event instanceof MouseEvent || event instanceof FocusEvent ? event.relatedTarget : null;
+  if (anchor && related instanceof Node && anchor.contains(related)) return;
+  tweetPreview = null;
+}
+
+function attachProseHover(node: Element) {
+  const onOver = (event: Event) => showTweetPreview(event);
+  const onOut = (event: Event) => hideTweetPreview(event);
+  const onFocus = (event: Event) => showTweetPreview(event);
+  const onBlur = (event: Event) => hideTweetPreview(event);
+  node.addEventListener("mouseover", onOver);
+  node.addEventListener("mouseout", onOut);
+  node.addEventListener("focusin", onFocus);
+  node.addEventListener("focusout", onBlur);
+  return () => {
+    node.removeEventListener("mouseover", onOver);
+    node.removeEventListener("mouseout", onOut);
+    node.removeEventListener("focusin", onFocus);
+    node.removeEventListener("focusout", onBlur);
+  };
+}
+
+onMount(() => {
+  const clear = () => {
+    tweetPreview = null;
+  };
+  window.addEventListener("scroll", clear, true);
+  window.addEventListener("resize", clear);
+  return () => {
+    window.removeEventListener("scroll", clear, true);
+    window.removeEventListener("resize", clear);
+  };
+});
 
 async function regenerateBrief() {
   regenerating = true;
@@ -82,13 +171,31 @@ async function regenerateBrief() {
               <div class="head-left">
                 <h2 id="brief-title">Daily Brief</h2>
                 {#if data.brief?.corpus_count}
-                  <span class="section-sub">{data.brief.corpus_count} posts in today's corpus</span>
+                  <span class="section-sub">
+                    {data.brief.corpus_count} posts · ~{data.briefReadMinutes} min read
+                  </span>
                 {/if}
               </div>
             </div>
-            <div class="sift-prose">
+            <div class="sift-prose" {@attach attachProseHover}>
               {@html data.briefHtml}
             </div>
+            {#if tweetPreview}
+              <div
+                class="tweet-preview {tweetPreview.above ? 'above' : ''}"
+                role="tooltip"
+                style="top: {tweetPreview.top}px; left: {tweetPreview.left}px;"
+              >
+                <div class="tweet-preview-head">
+                  <span class="tweet-preview-author">{tweetPreview.author_name}</span>
+                  <span class="tweet-preview-handle">@{tweetPreview.author_handle}</span>
+                </div>
+                <p class="tweet-preview-text">{tweetPreview.text}</p>
+                <p class="tweet-preview-foot">
+                  {formatShortDate(tweetPreview.posted_at, data.timeZone)}
+                </p>
+              </div>
+            {/if}
             <div class="brief-foot">
               <span>{data.focusPosts.length} focus posts selected</span>
               <span>·</span>

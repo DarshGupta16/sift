@@ -12,7 +12,9 @@ marked.setOptions({
  */
 export function renderSafeMarkdown(source: string): string {
   if (!source) return "";
-  const rawHtml = marked.parse(source, { async: false }) as string;
+  let rawHtml = marked.parse(source, { async: false }) as string;
+  rawHtml = rawHtml.replace(/^(\s*)<p>/, '$1<p class="lead">');
+  rawHtml = rawHtml.replace(/<p>(\s*—\s*Sift editorial[\s\S]*?)<\/p>/, '<p class="sig">$1</p>');
   return sanitizeHtml(rawHtml, {
     allowedTags: [
       "h1",
@@ -42,6 +44,10 @@ export function renderSafeMarkdown(source: string): string {
     ],
     allowedAttributes: {
       a: ["href", "title", "target", "rel"],
+      p: ["class"],
+    },
+    allowedClasses: {
+      p: ["lead", "sig"],
     },
     allowedSchemes: ["http", "https", "mailto"],
     transformTags: {

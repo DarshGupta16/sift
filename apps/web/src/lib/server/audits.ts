@@ -28,7 +28,7 @@ export interface AuditOverviewPayload {
 function isOpenAiBatchUrl(baseUrl: string): boolean {
   try {
     const parsed = new URL(baseUrl);
-    return parsed.hostname === "api.openai.com" || parsed.hostname.endsWith(".openai.com");
+    return parsed.protocol === "https:" && parsed.hostname === "api.openai.com";
   } catch {
     return false;
   }
@@ -50,7 +50,8 @@ export function computeNextNightlyAuditIso(now: Date, timeZone: string): string 
       hour12: false,
     });
     const parts = fmt.formatToParts(now);
-    const get = (type: string) => Number.parseInt(parts.find((p) => p.type === type)?.value ?? "0", 10);
+    const get = (type: string) =>
+      Number.parseInt(parts.find((p) => p.type === type)?.value ?? "0", 10);
     const hour = get("hour") % 24;
     const minute = get("minute");
     const minutesNow = hour * 60 + minute;

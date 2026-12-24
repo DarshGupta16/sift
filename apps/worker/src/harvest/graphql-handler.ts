@@ -12,12 +12,6 @@ import {
 import type { Response } from "playwright";
 import { attemptDriftRepair } from "../drift-repair";
 
-export function endpointFromHarvestUrl(url: string): TargetEndpoint | null {
-  if (url.includes("/HomeTimeline") || url.includes("/HomeLatestTimeline")) return "HomeTimeline";
-  if (url.includes("/TweetDetail")) return "TweetDetail";
-  return null;
-}
-
 export function endpointFromBootstrapUrl(url: string): TargetEndpoint | null {
   if (url.includes("/Bookmarks")) return "Bookmarks";
   if (url.includes("/Likes")) return "Likes";

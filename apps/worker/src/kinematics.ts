@@ -198,35 +198,3 @@ export async function humanScrollDown(
   if (!ok) return false;
   return sleepMs(microScrollIntervalMs(config, rng), signal);
 }
-
-/**
- * Dwells for `totalMs`, simulating human paragraph reading:
- * pause to read what is in view, then smoothly scroll to the next section.
- */
-export async function readWithMicroScrolls(
-  page: Page,
-  totalMs: number,
-  config: KinematicsConfig,
-  signal?: AbortSignal,
-  rng: RngFn = Math.random,
-): Promise<boolean> {
-  let remaining = totalMs;
-  while (remaining > 0) {
-    if (signal?.aborted) return false;
-    const readPauseMs = Math.round(randomBetween(1400, 3200, rng));
-    const chunk = Math.min(remaining, readPauseMs);
-    const ok = await sleepMs(chunk, signal);
-    if (!ok) return false;
-    remaining -= chunk;
-    if (remaining > 800) {
-      const microOk = await smoothWheelScroll(
-        page,
-        Math.round(scrollStepPx(config, rng) * 0.55),
-        signal,
-        rng,
-      );
-      if (!microOk) return false;
-    }
-  }
-  return true;
-}

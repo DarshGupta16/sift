@@ -142,14 +142,14 @@ export function findDueWindow(params: {
 }
 
 export interface SchedulerCallbacks {
-  onRunWindow: (window: ScheduleWindow) => Promise<boolean | undefined>;
+  onRunWindow: (window: ScheduleWindow) => Promise<boolean | "aborted" | undefined>;
   onNightlyMaintenance: () => Promise<void>;
   isBusy?: () => boolean;
 }
 
 /**
  * @arch-archetype worker
- * @arch-summary Polls circadian schedule windows and nightly maintenance slots on a 60-second interval. Enforces onboarding, X auth, and active taste profile gates before dispatching any scheduled harvest.
+ * @arch-summary Polls circadian schedule windows and nightly maintenance slots on a 60-second interval. Enforces onboarding, X auth, and active taste profile gates before dispatching scheduled harvests, and records completed or explicitly aborted windows to prevent same-day relaunch.
  * @arch-assumes Settings timezone resolves to a valid IANA zone; window_run_history prevents same-day double-firing across restarts.
  */
 export function startSchedulerLoop(
@@ -190,8 +190,9 @@ export function startSchedulerLoop(
       if (!due) return;
 
       const started = await callbacks.onRunWindow(due.window);
-      if (started === false) return;
+      if (started === false || started === undefined) return;
 
+      // @arch-flow-step Persists the local-day run marker after completion or explicit abort so a stopped window is not relaunched.
       const latestSettings = await repo.getSettings();
       await repo.updateSettings({
         window_run_history: {

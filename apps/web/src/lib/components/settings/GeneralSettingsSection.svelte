@@ -101,6 +101,36 @@ async function saveGeneralSettings() {
     savingSettings = false;
   }
 }
+
+async function resetKinematicsField(field: keyof KinematicsConfig, value: number) {
+  if (!kinematics) return;
+  const previousValue = kinematics[field];
+  kinematics[field] = value;
+  savingSettings = true;
+  settingsMsg = "";
+  settingsError = "";
+  try {
+    // @arch-flow-step Persists the targeted reset without including other unsaved form edits.
+    const res = await fetch("/api/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kinematics_config: kinematics }),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      kinematics[field] = previousValue;
+      settingsError = body.error || "Failed to reset setting.";
+      return;
+    }
+    settingsMsg = "Setting reset and saved.";
+    await onSaved();
+  } catch (err) {
+    kinematics[field] = previousValue;
+    settingsError = err instanceof Error ? err.message : "Network error.";
+  } finally {
+    savingSettings = false;
+  }
+}
 </script>
 
 <section class="space-y-6">
@@ -155,9 +185,8 @@ async function saveGeneralSettings() {
           {#if baseWpmModified}
             <button
               type="button"
-              onclick={() => {
-                if (kinematics) kinematics.base_wpm = DEFAULT_KINEMATICS_DEFAULTS.base_wpm;
-              }}
+              disabled={savingSettings}
+              onclick={() => resetKinematicsField("base_wpm", DEFAULT_KINEMATICS_DEFAULTS.base_wpm)}
               class="font-mono text-[10px] underline underline-offset-2"
               style="color: var(--sift-accent);"
               title="Reset to default ({DEFAULT_KINEMATICS_DEFAULTS.base_wpm})"
@@ -179,9 +208,8 @@ async function saveGeneralSettings() {
           {#if jitterModified}
             <button
               type="button"
-              onclick={() => {
-                if (kinematics) kinematics.wpm_jitter_ratio = DEFAULT_KINEMATICS_DEFAULTS.wpm_jitter_ratio;
-              }}
+              disabled={savingSettings}
+              onclick={() => resetKinematicsField("wpm_jitter_ratio", DEFAULT_KINEMATICS_DEFAULTS.wpm_jitter_ratio)}
               class="font-mono text-[10px] underline underline-offset-2"
               style="color: var(--sift-accent);"
               title="Reset to default ({DEFAULT_KINEMATICS_DEFAULTS.wpm_jitter_ratio})"

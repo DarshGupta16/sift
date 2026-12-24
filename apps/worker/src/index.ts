@@ -81,7 +81,7 @@ async function main() {
             coordinator.setSessionId(slot.controller, id);
           },
         });
-        return session.status === "completed";
+        return session.status === "aborted" ? "aborted" : session.status === "completed";
       } catch (err) {
         if (!sessionCreated) {
           throw err;

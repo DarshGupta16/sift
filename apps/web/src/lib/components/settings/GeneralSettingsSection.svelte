@@ -1,10 +1,5 @@
 <script lang="ts">
-import type {
-  FeedMode,
-  KinematicsConfig,
-  ModelPricingMap,
-  ScheduleWindow,
-} from "@sift/core";
+import type { FeedMode, KinematicsConfig, ModelPricingMap, ScheduleWindow } from "@sift/core";
 import WindowEditor from "$lib/components/WindowEditor.svelte";
 
 // Local copy avoids pulling @sift/core's barrel (which re-exports node:crypto) into the browser bundle.
@@ -25,6 +20,13 @@ interface GeneralSettingsData {
   model_pricing: ModelPricingMap;
 }
 
+interface ModelPricingRow {
+  id: number;
+  model: string;
+  input: number | undefined;
+  output: number | undefined;
+}
+
 interface Props {
   settings: GeneralSettingsData;
   onSaved: () => Promise<void>;
@@ -40,7 +42,8 @@ let sessionTimeoutMin = $state(25);
 let postTtlDays = $state(14);
 let seenTtlDays = $state(30);
 let kinematics = $state<KinematicsConfig | null>(null);
-let pricingJson = $state("");
+let pricingRows = $state<ModelPricingRow[]>([]);
+let nextPricingRowId = 0;
 let settingsMsg = $state("");
 let settingsError = $state("");
 let savingSettings = $state(false);
@@ -57,22 +60,59 @@ $effect(() => {
   postTtlDays = settings.post_ttl_days;
   seenTtlDays = settings.seen_ttl_days;
   kinematics = { ...settings.kinematics_config };
-  pricingJson = JSON.stringify(settings.model_pricing, null, 2);
+  pricingRows = Object.entries(settings.model_pricing).map(([model, price]) => ({
+    id: nextPricingRowId++,
+    model,
+    input: price.input_per_1m_usd,
+    output: price.output_per_1m_usd,
+  }));
 });
 
+/**
+ * @arch-archetype controller
+ * @arch-rule Validate editable model rows before converting them to the persisted pricing map.
+ * @arch-summary Saves the general settings form and validates each model's name and token prices.
+ * @arch-assumes Model pricing is persisted as a map keyed by model name.
+ */
 async function saveGeneralSettings() {
   savingSettings = true;
   settingsMsg = "";
   settingsError = "";
   try {
-    let parsedPricing: ModelPricingMap | undefined;
-    try {
-      parsedPricing = JSON.parse(pricingJson) as ModelPricingMap;
-    } catch {
-      settingsError = "Model pricing must be valid JSON.";
-      return;
+    // @arch-flow-step Skips untouched add-row blanks while rejecting incomplete or duplicate model entries.
+    const modelNames = new Set<string>();
+    const pricingEntries: Array<[string, ModelPricingMap[string]]> = [];
+    for (const row of pricingRows) {
+      const model = row.model.trim();
+      if (!model && row.input === undefined && row.output === undefined) continue;
+      if (!model) {
+        settingsError = "Enter a model name for every pricing row.";
+        return;
+      }
+      if (modelNames.has(model)) {
+        settingsError = `Model "${model}" appears more than once.`;
+        return;
+      }
+      // @arch-flow-step Requires both numeric prices and rejects invalid or negative values before building the map.
+      const input = row.input;
+      const output = row.output;
+      if (
+        input === undefined ||
+        output === undefined ||
+        !Number.isFinite(input) ||
+        !Number.isFinite(output) ||
+        input < 0 ||
+        output < 0
+      ) {
+        settingsError = `Enter valid non-negative input and output prices for "${model}".`;
+        return;
+      }
+      modelNames.add(model);
+      pricingEntries.push([model, { input_per_1m_usd: input, output_per_1m_usd: output }]);
     }
+    const parsedPricing = Object.fromEntries(pricingEntries) as ModelPricingMap;
 
+    // @arch-flow-step Sends validated pricing with the other general settings through the existing settings API.
     const res = await fetch("/api/settings", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -223,16 +263,85 @@ async function resetKinematicsField(field: keyof KinematicsConfig, value: number
     </div>
   {/if}
 
-  <label class="block space-y-1">
-    <span class="font-mono text-xs uppercase tracking-wider" style="color: var(--sift-muted);">
-      Model Pricing (USD per 1M tokens)
-    </span>
-    <textarea
-      bind:value={pricingJson}
-      rows={6}
-      class="sift-input w-full rounded px-3 py-2 font-mono text-xs"
-    ></textarea>
-  </label>
+  <section class="space-y-3 border-t sift-rule pt-5" aria-labelledby="model-pricing-heading">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h3 id="model-pricing-heading" class="font-serif text-xl font-medium">Model pricing</h3>
+        <p class="mt-1 text-xs" style="color: var(--sift-muted);">
+          USD per 1 million tokens. Leave a new row blank to ignore it.
+        </p>
+      </div>
+      <button
+        type="button"
+        class="sift-btn-secondary rounded px-3 py-2 font-mono text-xs"
+        onclick={() =>
+          (pricingRows = [
+            ...pricingRows,
+            { id: nextPricingRowId++, model: "", input: undefined, output: undefined },
+          ])}
+      >
+        + Add model
+      </button>
+    </div>
+
+    {#if pricingRows.length === 0}
+      <p class="rounded border sift-rule px-4 py-5 text-center text-sm" style="color: var(--sift-muted);">
+        No model prices configured yet.
+      </p>
+    {:else}
+      <div class="space-y-2">
+        {#each pricingRows as row (row.id)}
+          <div class="grid gap-3 rounded border sift-rule p-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end">
+            <label class="block space-y-1">
+              <span class="font-mono text-[10px] uppercase tracking-wider" style="color: var(--sift-muted);">
+                Model name
+              </span>
+              <input
+                type="text"
+                bind:value={row.model}
+                placeholder="e.g. gpt-4o-mini"
+                autocomplete="off"
+                class="sift-input w-full rounded px-3 py-2 font-mono text-xs"
+              />
+            </label>
+            <label class="block space-y-1">
+              <span class="font-mono text-[10px] uppercase tracking-wider" style="color: var(--sift-muted);">
+                Input · $ / 1M
+              </span>
+              <input
+                type="number"
+                min="0"
+                step="any"
+                bind:value={row.input}
+                class="sift-input w-full rounded px-3 py-2 font-mono text-xs"
+              />
+            </label>
+            <label class="block space-y-1">
+              <span class="font-mono text-[10px] uppercase tracking-wider" style="color: var(--sift-muted);">
+                Output · $ / 1M
+              </span>
+              <input
+                type="number"
+                min="0"
+                step="any"
+                bind:value={row.output}
+                class="sift-input w-full rounded px-3 py-2 font-mono text-xs"
+              />
+            </label>
+            <button
+              type="button"
+              class="sift-btn-secondary rounded px-3 py-2 text-xs"
+              aria-label={`Remove ${row.model || "model"} pricing`}
+              title="Remove model"
+              onclick={() => (pricingRows = pricingRows.filter((entry) => entry.id !== row.id))}
+            >
+              Remove
+            </button>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </section>
 
   {#if settingsError}
     <p class="text-xs" style="color: var(--sift-accent);">{settingsError}</p>

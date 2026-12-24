@@ -97,7 +97,7 @@ onDestroy(() => {
         {viewOnly ? "View Only" : "Interactive"}
       </span>
     </div>
-    <button type="button" onclick={() => void connect()} class="sift-btn-secondary rounded px-2 py-0.5 font-mono text-[11px]">
+    <button type="button" onclick={() => void connect()} disabled={status === "connecting"} class="sift-btn-secondary rounded px-2 py-0.5 font-mono text-[11px]">
       Reconnect
     </button>
   </div>

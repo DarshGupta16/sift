@@ -36,6 +36,14 @@ describe("readability", () => {
     expect(okResult?.text).toContain("Checkpoints periodically merge WAL frames");
   });
 
+  test("fetchAndExtractArticle returns promptly when DNS resolution stalls", async () => {
+    const result = await fetchAndExtractArticle("https://stalled.example.com/article", {
+      timeoutMs: 50,
+      resolveHost: () => new Promise<string[]>(() => {}),
+    });
+    expect(result).toBeNull();
+  });
+
   test("fetchAndExtractArticle blocks SSRF URLs, private redirects, and oversized bodies", async () => {
     const publicDns = async () => ["93.184.216.34"];
     const neverFetch = (async () => {

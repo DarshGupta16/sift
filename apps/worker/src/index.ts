@@ -81,13 +81,16 @@ async function main() {
             coordinator.setSessionId(slot.controller, id);
           },
         });
-        return session.status === "aborted" ? "aborted" : session.status === "completed";
+        if (session.status === "aborted") return "aborted";
+        if (session.status === "completed" || session.status === "failed") return true;
+        if (session.status === "auth_required") return false;
+        return false;
       } catch (err) {
         if (!sessionCreated) {
           throw err;
         }
         console.error(`[scheduler] scheduled window "${win.id}" error:`, err);
-        return false;
+        return true;
       } finally {
         // @arch-flow-step [LOCK] Releases coordinator lock after scheduled harvest completes or fails.
         coordinator.release(slot.controller);

@@ -3,14 +3,29 @@ import { json } from "@sveltejs/kit";
 import { getRepo } from "$lib/server/repo";
 import type { RequestHandler } from "./$types";
 
+const MAX_INGEST_BYTES = 1_048_576;
+
 /**
  * @arch-archetype gateway
  * @arch-summary Exposes the typed v2 ingestion seam (/api/ingest) for external sources such as the Chrome Shadowing Extension. Validates payloads with ingestPayloadSchema, upserts posts, and records seen_items tombstones.
  * @arch-assumes PocketBase repository enforces composite (source, external_id) uniqueness.
  */
 export const POST: RequestHandler = async ({ request }) => {
-  // @arch-flow-step [AWAIT] Parses JSON body and validates against ingestPayloadSchema; returns 400 on failure.
-  const body = await request.json().catch(() => null);
+  // @arch-flow-step Enforces the ingest byte limit before parsing and validates JSON against ingestPayloadSchema.
+  const contentLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > MAX_INGEST_BYTES) {
+    return json({ error: "Payload too large" }, { status: 413 });
+  }
+  const rawText = await request.text();
+  if (Buffer.byteLength(rawText, "utf8") > MAX_INGEST_BYTES) {
+    return json({ error: "Payload too large" }, { status: 413 });
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(rawText);
+  } catch {
+    body = null;
+  }
   const parsed = ingestPayloadSchema.safeParse(body);
   if (!parsed.success) {
     return json(
@@ -19,7 +34,7 @@ export const POST: RequestHandler = async ({ request }) => {
     );
   }
 
-  // @arch-flow-step [AWAIT] Upserts post record preserving existing scores and marks seen_items tombstone.
+  // @arch-flow-step [AWAIT] Upserts post record, applies explicit user-field updates, and marks seen_items tombstone.
   const repo = await getRepo();
   const input = parsed.data;
   const nowIso = new Date().toISOString();
@@ -64,7 +79,34 @@ export const POST: RequestHandler = async ({ request }) => {
     feedback_audited: existing?.feedback_audited ?? false,
   });
 
+  let resultPost = post;
+  if (existing) {
+    const userPatch: {
+      pinned?: boolean;
+      feedback?: typeof input.feedback;
+      user_note?: string;
+    } = {};
+    if (input.pinned === true && !existing.pinned) userPatch.pinned = true;
+    if (
+      input.feedback &&
+      input.feedback !== "none" &&
+      input.feedback !== existing.feedback
+    ) {
+      userPatch.feedback = input.feedback;
+    }
+    if (
+      typeof input.user_note === "string" &&
+      input.user_note !== "" &&
+      input.user_note !== existing.user_note
+    ) {
+      userPatch.user_note = input.user_note;
+    }
+    if (Object.keys(userPatch).length > 0) {
+      resultPost = await repo.updatePost(post.id, userPatch);
+    }
+  }
+
   await repo.markSeen(input.source, input.external_id, nowIso);
 
-  return json({ ok: true, id: post.id, post }, { status: existing ? 200 : 201 });
+  return json({ ok: true, id: post.id, post: resultPost }, { status: existing ? 200 : 201 });
 };

@@ -82,13 +82,10 @@ export function getLocalClock(
 export function computeScheduledMinute(localDate: string, window: ScheduleWindow): number {
   const start = parseTimeToMinutes(window.start_time);
   const end = parseTimeToMinutes(window.end_time);
-  const low = Math.min(start, end);
-  const high = Math.max(start, end);
-  const span = high - low;
-  if (span === 0) return low;
-
+  if (start === end) return start;
+  const span = end > start ? end - start : 1440 - start + end;
   const jitter = deterministicHash(`${localDate}:${window.id}`) % (span + 1);
-  return low + jitter;
+  return (start + jitter) % 1440;
 }
 
 /**
@@ -130,11 +127,25 @@ export function findDueWindow(params: {
   const { localDate, minuteOfDay } = getLocalClock(now, settings.timezone);
   for (const win of settings.schedule_windows) {
     if (!win.enabled) continue;
-    if (settings.window_run_history[win.id] === localDate) continue;
-
-    const targetMinute = computeScheduledMinute(localDate, win);
-    if (minuteOfDay >= targetMinute) {
-      return { window: win, localDate };
+    const start = parseTimeToMinutes(win.start_time);
+    const end = parseTimeToMinutes(win.end_time);
+    const overnight = end < start;
+    // Post-midnight time is attributed to the prior night's window date so history matches the same key.
+    const windowDate =
+      overnight && minuteOfDay <= end
+        ? new Date(new Date(`${localDate}T00:00:00Z`).getTime() - 86_400_000)
+            .toISOString()
+            .slice(0, 10)
+        : localDate;
+    if (settings.window_run_history[win.id] === windowDate) continue;
+    const targetMinute = computeScheduledMinute(windowDate, win);
+    if (
+      (!overnight && minuteOfDay >= targetMinute) ||
+      (overnight &&
+        ((targetMinute >= start && (minuteOfDay >= targetMinute || minuteOfDay <= end)) ||
+          (targetMinute <= end && minuteOfDay >= targetMinute && minuteOfDay <= end)))
+    ) {
+      return { window: win, localDate: windowDate };
     }
   }
 
@@ -192,7 +203,7 @@ export function startSchedulerLoop(
       const started = await callbacks.onRunWindow(due.window);
       if (started === false || started === undefined) return;
 
-      // @arch-flow-step Persists the local-day run marker after completion or explicit abort so a stopped window is not relaunched.
+      // @arch-flow-step Persists the window-date run marker after completion or explicit abort so a stopped window is not relaunched.
       const latestSettings = await repo.getSettings();
       await repo.updateSettings({
         window_run_history: {

@@ -21,7 +21,7 @@ let overrides = $state<Record<string, PostRecord>>({});
 let activeIndex = $state(0);
 let drawerId = $state<string | null>(null);
 let focusNoteOnOpen = $state(false);
-let savingId = $state<string | null>(null);
+let savingIds = $state<Record<string, boolean>>({});
 let saveError = $state("");
 let isDragging = $state(false);
 let trackEl = $state<HTMLDivElement | null>(null);
@@ -151,7 +151,7 @@ async function patchPost(
   id: string,
   payload: { feedback?: FeedbackValue; user_note?: string | null; pinned?: boolean },
 ): Promise<boolean> {
-  savingId = id;
+  savingIds[id] = true;
   saveError = "";
   try {
     const res = await fetch(`/api/posts/${id}`, {
@@ -170,7 +170,7 @@ async function patchPost(
     saveError = err instanceof Error ? err.message : "Network error.";
     return false;
   } finally {
-    savingId = null;
+    delete savingIds[id];
   }
 }
 
@@ -315,7 +315,7 @@ onMount(() => {
             category={entry.category}
             reason={entry.reason}
             {timeZone}
-            saving={savingId === entry.post.id}
+            saving={Boolean(savingIds[entry.post.id])}
             onFeedback={(direction) => toggleFeedback(entry.post.id, direction)}
             onPin={() => togglePin(entry.post.id)}
             onNote={() => openDrawer(entry.post.id, true)}
@@ -345,7 +345,7 @@ onMount(() => {
       index={items.findIndex((entry) => entry.post.id === drawerEntry.post.id)}
       total={count}
       {focusNoteOnOpen}
-      saving={savingId === drawerEntry.post.id}
+      saving={Boolean(savingIds[drawerEntry.post.id])}
       onClose={closeDrawer}
       onFeedback={onDrawerFeedback}
       onPin={onDrawerPin}

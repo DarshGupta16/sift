@@ -58,4 +58,18 @@ describe("crypto & credentials", () => {
     expect(JSON.stringify(masked)).not.toContain("ts-db-key-1111");
     expect(JSON.stringify(masked)).not.toContain("enc:v1:");
   });
+
+  test("resolveCredentials falls back to env when stored ciphertext cannot be decrypted", () => {
+    const settings = {
+      id: "s1",
+      ...createDefaultSettings("UTC"),
+      typesafe_api_key_enc: "not-valid-ciphertext",
+    };
+    const resolved = resolveCredentials(settings, {
+      SIFT_ENCRYPTION_KEY: HEX_KEY,
+      TYPESAFE_API_KEY: "  ts-env-fallback  ",
+    });
+    expect(resolved.typesafeApiKey).toBe("ts-env-fallback");
+    expect(resolved.typesafeSource).toBe("env");
+  });
 });

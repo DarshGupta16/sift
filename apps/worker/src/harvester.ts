@@ -8,14 +8,9 @@ import {
   UPCOMING_THRESHOLD,
 } from "@sift/core";
 import type { Page } from "playwright";
-import { type BrowserManager, setViewOnly } from "./browser";
+import { type BrowserManager, installReadOnlyGuard, setViewOnly } from "./browser";
 import { resolveRuntimeClients } from "./credentials";
 import { extractTweetsFromDom } from "./dom-fallback";
-import {
-  createGraphqlResponseHandler,
-  endpointFromHarvestUrl,
-  type GraphqlHandlerHandle,
-} from "./harvest/graphql-handler";
 import { collectSelfThread, expandShowMoreIfVisible } from "./harvest/thread-expander";
 import {
   bringTweetIntoView,
@@ -93,6 +88,12 @@ export async function runHarvestSession(
   const feedMode = options.feedModeOverride ?? settings.feed_mode;
   const postCap = options.postCapOverride ?? settings.session_post_cap;
   const deadlineMs = Date.now() + settings.session_timeout_min * 60_000;
+  const deadlineController = new AbortController();
+  const remainingMs = Math.max(0, deadlineMs - Date.now());
+  const deadlineTimer = setTimeout(() => deadlineController.abort(), remainingMs);
+  const sessionSignal = options.signal
+    ? AbortSignal.any([options.signal, deadlineController.signal])
+    : deadlineController.signal;
 
   // @arch-flow-step [AWAIT] Creates running session row and enforces server-side view_only lock on x11vnc.
   let session = await repo.createSession({
@@ -114,11 +115,9 @@ export async function runHarvestSession(
 
   const tweetQueue: ParsedTweet[] = [];
   const queuedIds = new Set<string>();
-  let useDomFallback = false;
   let postsHarvested = 0;
   let postsScored = 0;
   let pageRef: Page | null = null;
-  let graphqlHandler: GraphqlHandlerHandle | null = null;
 
   const markAborted = async () => {
     session = await repo.updateSession(session.id, {
@@ -145,7 +144,7 @@ export async function runHarvestSession(
   };
 
   const checkpoint = async (): Promise<boolean> => {
-    if (options.signal?.aborted) return false;
+    if (sessionSignal.aborted) return false;
     if (options.waitIfPaused) {
       return options.waitIfPaused();
     }
@@ -155,6 +154,7 @@ export async function runHarvestSession(
   try {
     const page = await browser.ensurePage();
     pageRef = page;
+    await installReadOnlyGuard(page);
 
     // DOM-first extraction: skip GraphQL response interception and read visible DOM tweets directly.
 
@@ -178,11 +178,12 @@ export async function runHarvestSession(
       feedMode === "both" ? ["for_you", "following"] : ["for_you"];
 
     for (const pass of passes) {
-      if (postsHarvested >= postCap || Date.now() >= deadlineMs || options.signal?.aborted) {
+      if (postsHarvested >= postCap || Date.now() >= deadlineMs || sessionSignal.aborted) {
         break;
       }
       if (!(await checkpoint())) {
-        return await markAborted();
+        if (options.signal?.aborted) return await markAborted();
+        break;
       }
 
       if (pass === "following") {
@@ -191,16 +192,17 @@ export async function runHarvestSession(
           .waitFor({ state: "visible", timeout: 2000 })
           .then(() => true)
           .catch(() => false);
-        if (followingVisible && !options.signal?.aborted) {
+        if (followingVisible && !sessionSignal.aborted) {
           await followingTab.click().catch(() => undefined);
-          await sleepMs(1200, options.signal);
+          await sleepMs(1200, sessionSignal);
         }
       }
 
       let idleScrolls = 0;
-      while (postsHarvested < postCap && Date.now() < deadlineMs) {
+      while (postsHarvested < postCap && Date.now() < deadlineMs && !sessionSignal.aborted) {
         if (!(await checkpoint())) {
-          return await markAborted();
+          if (options.signal?.aborted) return await markAborted();
+          break;
         }
 
         const currentWall = await browser.detectAuthWall(page);
@@ -225,7 +227,7 @@ export async function runHarvestSession(
         if (!tweet) {
           idleScrolls += 1;
           if (idleScrolls > 8) break;
-          await humanScrollDown(page, settings.kinematics_config, options.signal);
+          await humanScrollDown(page, settings.kinematics_config, sessionSignal);
           continue;
         }
         idleScrolls = 0;
@@ -242,7 +244,7 @@ export async function runHarvestSession(
 
         const viewportTweet = await findTweetInViewport(page, tweet.external_id);
         if (viewportTweet) {
-          await bringTweetIntoView(page, viewportTweet, options.signal);
+          await bringTweetIntoView(page, viewportTweet, sessionSignal);
         }
 
         const finalText = tweet.text;
@@ -293,7 +295,7 @@ export async function runHarvestSession(
         let isActionableUpcoming = 0;
         let watchlistTriggered = false;
 
-        if (jev && profile && !options.signal?.aborted) {
+        if (jev && profile && !sessionSignal.aborted) {
           try {
             const score = await jev.scorePost({
               post,
@@ -336,15 +338,15 @@ export async function runHarvestSession(
         if (
           (relevance >= settings.default_relevance_threshold || watchlistTriggered) &&
           !tweet.is_promoted &&
-          !options.signal?.aborted
+          !sessionSignal.aborted
         ) {
           const expandedText = await expandShowMoreIfVisible(
             page,
             tweet.external_id,
-            options.signal,
+            sessionSignal,
           );
           if (expandedText && expandedText.length > post.text.length) {
-            await sleepMs(1000, options.signal);
+            await sleepMs(1000, sessionSignal);
             post = await repo.updatePost(post.id, { text: expandedText });
           }
         }
@@ -353,14 +355,14 @@ export async function runHarvestSession(
           (isThreadProb >= THREAD_PROB_TRIGGER || tweet.has_self_thread_cue) &&
           relevance >= THREAD_RELEVANCE_FLOOR;
 
-        if (shouldExpandThread && !tweet.is_promoted && !options.signal?.aborted) {
+        if (shouldExpandThread && !tweet.is_promoted && !sessionSignal.aborted) {
           const thread = await collectSelfThread(
             page,
             tweet,
             settings.kinematics_config,
-            options.signal,
+            sessionSignal,
           );
-          if (thread.count > 1 && !options.signal?.aborted) {
+          if (thread.count > 1 && !sessionSignal.aborted) {
             post = await repo.updatePost(post.id, {
               text: thread.text,
               is_thread: true,
@@ -400,26 +402,26 @@ export async function runHarvestSession(
               }
             }
           }
-          if (!options.signal?.aborted) {
+          if (!sessionSignal.aborted) {
             await page
               .goBack({ waitUntil: "domcontentloaded", timeout: 15000 })
               .catch(() => undefined);
-            await sleepMs(800, options.signal);
-            if (!page.url().includes("/home") && !options.signal?.aborted) {
+            await sleepMs(800, sessionSignal);
+            if (!page.url().includes("/home") && !sessionSignal.aborted) {
               await page.goto("https://x.com/home", {
                 waitUntil: "domcontentloaded",
                 timeout: 25000,
               });
             }
-            if (pass === "following" && !options.signal?.aborted) {
+            if (pass === "following" && !sessionSignal.aborted) {
               const followingTab = page.locator('[role="tab"]:has-text("Following")').first();
               const followingVisible = await followingTab
                 .waitFor({ state: "visible", timeout: 2000 })
                 .then(() => true)
                 .catch(() => false);
-              if (followingVisible && !options.signal?.aborted) {
+              if (followingVisible && !sessionSignal.aborted) {
                 await followingTab.click().catch(() => undefined);
-                await sleepMs(1200, options.signal);
+                await sleepMs(1200, sessionSignal);
               }
             }
           }
@@ -437,7 +439,7 @@ export async function runHarvestSession(
         }
 
         if (tweet.is_promoted && watchlistTriggered) {
-          await sleepMs(promotedWatchDwellMs(settings.kinematics_config), options.signal);
+          await sleepMs(promotedWatchDwellMs(settings.kinematics_config), sessionSignal);
         } else if (relevance >= settings.default_relevance_threshold || watchlistTriggered) {
           const effectiveConfig = effectiveKinematicsForPost(
             settings.kinematics_config,
@@ -449,18 +451,19 @@ export async function runHarvestSession(
             tweet.external_id,
             post.text,
             effectiveConfig,
-            options.signal,
+            sessionSignal,
             checkpoint,
           );
           if (!readOk && options.signal?.aborted) {
             return await markAborted();
           }
         } else {
-          await sleepMs(lowAlignDwellMs(settings.kinematics_config), options.signal);
+          await sleepMs(lowAlignDwellMs(settings.kinematics_config), sessionSignal);
         }
 
         if (!(await checkpoint())) {
-          return await markAborted();
+          if (options.signal?.aborted) return await markAborted();
+          break;
         }
 
         // Only scroll down when no unread tweets remain visible in the viewport.
@@ -469,7 +472,7 @@ export async function runHarvestSession(
           (v) => v.externalId !== tweet.external_id && tweetQueue.some((q) => q.external_id === v.externalId),
         );
         if (!hasUnreadInViewport) {
-          await humanScrollDown(page, settings.kinematics_config, options.signal);
+          await humanScrollDown(page, settings.kinematics_config, sessionSignal);
         }
       }
     }
@@ -506,6 +509,7 @@ export async function runHarvestSession(
     });
     return session;
   } finally {
+    clearTimeout(deadlineTimer);
     await browser.close().catch(() => undefined);
     await setViewOnly(false);
   }

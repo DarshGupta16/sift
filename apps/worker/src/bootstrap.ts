@@ -6,7 +6,7 @@ import {
   type SiftRepository,
 } from "@sift/core";
 import type { Page } from "playwright";
-import { type BrowserManager, setViewOnly } from "./browser";
+import { type BrowserManager, installReadOnlyGuard, setViewOnly } from "./browser";
 import { resolveRuntimeClients } from "./credentials";
 import { extractTweetsFromDom } from "./dom-fallback";
 import {
@@ -102,6 +102,7 @@ export async function runBootstrapSession(
   try {
     const page = await browser.ensurePage();
     pageRef = page;
+    await installReadOnlyGuard(page);
 
     graphqlHandler = createGraphqlResponseHandler({
       repo,

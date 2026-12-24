@@ -109,9 +109,30 @@ async function defaultResolveHost(hostname: string): Promise<string[]> {
   return records.map((r) => r.address);
 }
 
+async function resolveHostWithTimeout(
+  resolveHost: (hostname: string) => Promise<string[]>,
+  hostname: string,
+  signal: AbortSignal,
+): Promise<string[]> {
+  if (signal.aborted) return [];
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      resolveHost(hostname),
+      new Promise<string[]>((resolve) => {
+        onAbort = () => resolve([]);
+        signal.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
+}
+
 async function validateArticleUrl(
   rawUrl: string,
   resolveHost: (hostname: string) => Promise<string[]>,
+  signal: AbortSignal,
 ): Promise<URL | null> {
   let parsed: URL;
   try {
@@ -145,7 +166,7 @@ async function validateArticleUrl(
   if (!hostname.includes(".")) return null;
 
   try {
-    const addresses = await resolveHost(hostname);
+    const addresses = await resolveHostWithTimeout(resolveHost, hostname, signal);
     if (addresses.length === 0) return null;
     if (addresses.some((addr) => isBlockedIp(addr))) return null;
   } catch {
@@ -228,7 +249,7 @@ export async function fetchAndExtractArticle(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    let currentUrl = await validateArticleUrl(url, resolveHost);
+    let currentUrl = await validateArticleUrl(url, resolveHost, controller.signal);
     if (!currentUrl) return null;
 
     let response: Response | null = null;
@@ -248,7 +269,7 @@ export async function fetchAndExtractArticle(
         const location = response.headers.get("location");
         if (!location || hop === maxRedirects) return null;
         const resolved = new URL(location, currentUrl).toString();
-        currentUrl = await validateArticleUrl(resolved, resolveHost);
+        currentUrl = await validateArticleUrl(resolved, resolveHost, controller.signal);
         if (!currentUrl) return null;
         continue;
       }
@@ -257,7 +278,11 @@ export async function fetchAndExtractArticle(
     }
 
     if (!response || !response.ok) return null;
-    if (response.url && !(await validateArticleUrl(response.url, resolveHost))) return null;
+    if (
+      response.url &&
+      !(await validateArticleUrl(response.url, resolveHost, controller.signal))
+    )
+      return null;
 
     const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
     if (!contentType.includes("text/html") && !contentType.includes("application/xhtml+xml")) {

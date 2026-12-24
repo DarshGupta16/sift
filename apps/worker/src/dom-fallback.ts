@@ -12,12 +12,13 @@ export async function extractTweetsFromDom(page: Page): Promise<ParsedTweet[]> {
     return articles.slice(0, 40).map((article) => {
       const textEl = article.querySelector('[data-testid="tweetText"]');
       const text = textEl?.textContent?.trim() ?? "";
-      const linkEl = article.querySelector('a[href*="/status/"]');
+      const timeEl = article.querySelector("time");
+      const linkEl =
+        timeEl?.closest('a[href*="/status/"]') ?? article.querySelector('a[href*="/status/"]');
       const href = linkEl?.getAttribute("href") ?? "";
       const statusMatch = href.match(/^\/([^/]+)\/status\/(\d+)/);
       const authorHandle = statusMatch?.[1] ?? "";
       const externalId = statusMatch?.[2] ?? "";
-      const timeEl = article.querySelector("time");
       const postedAt = timeEl?.getAttribute("datetime") ?? new Date().toISOString();
       const isPromoted = Array.from(article.querySelectorAll("span")).some(
         (span) => span.textContent?.trim() === "Ad",

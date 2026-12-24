@@ -49,6 +49,36 @@ function isUniqueConstraintError(err: unknown): boolean {
   );
 }
 
+function mergeExistingPostForUpsert(
+  existing: PostRecord,
+  incoming: Omit<PostRecord, "id">,
+): Omit<PostRecord, "id"> {
+  const merged = {
+    ...incoming,
+    pinned: existing.pinned,
+    feedback: existing.feedback,
+    user_note: existing.user_note,
+    feedback_audited: existing.feedback_audited,
+    harvested_at: existing.harvested_at,
+  };
+  if (existing.score_status === "scored" && incoming.score_status === "unscored") {
+    return {
+      ...merged,
+      score_status: existing.score_status,
+      jev_model: existing.jev_model,
+      relevance: existing.relevance,
+      substance_score: existing.substance_score,
+      substance_confidence: existing.substance_confidence,
+      substance_probs: existing.substance_probs,
+      is_thread_prob: existing.is_thread_prob,
+      is_breaking_news: existing.is_breaking_news,
+      is_actionable_upcoming: existing.is_actionable_upcoming,
+      watchlist_matches: existing.watchlist_matches,
+    };
+  }
+  return merged;
+}
+
 /**
  * @arch-archetype repository
  * @arch-summary Implements SiftRepository over PocketBase SDK as the sole seam for PocketBase filter strings and collection reads/writes. Enforces single-writer serialization, composite deduplication, and TTL pruning invariants.
@@ -93,7 +123,9 @@ export class PocketBaseRepository implements SiftRepository {
     const existing = await this.getPostByExternalId(input.source, input.external_id);
     const { id: _ignored, ...rest } = input;
     if (existing) {
-      return this.pb.collection(COLLECTIONS.posts).update<PostRecord>(existing.id, rest);
+      return this.pb
+        .collection(COLLECTIONS.posts)
+        .update<PostRecord>(existing.id, mergeExistingPostForUpsert(existing, rest));
     }
     try {
       return await this.pb.collection(COLLECTIONS.posts).create<PostRecord>(rest);
@@ -101,7 +133,9 @@ export class PocketBaseRepository implements SiftRepository {
       if (!isUniqueConstraintError(err)) throw err;
       const retryExisting = await this.getPostByExternalId(input.source, input.external_id);
       if (!retryExisting) throw err;
-      return this.pb.collection(COLLECTIONS.posts).update<PostRecord>(retryExisting.id, rest);
+      return this.pb
+        .collection(COLLECTIONS.posts)
+        .update<PostRecord>(retryExisting.id, mergeExistingPostForUpsert(retryExisting, rest));
     }
   }
 
@@ -149,7 +183,7 @@ export class PocketBaseRepository implements SiftRepository {
       clauses.push(`harvested_at >= "${escapeFilterValue(filter.since_iso)}"`);
     }
     if (filter.until_iso) {
-      clauses.push(`harvested_at <= "${escapeFilterValue(filter.until_iso)}"`);
+      clauses.push(`harvested_at < "${escapeFilterValue(filter.until_iso)}"`);
     }
     if (filter.pinned !== undefined) {
       clauses.push(`pinned = ${filter.pinned ? "true" : "false"}`);

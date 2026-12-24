@@ -21,7 +21,7 @@ function json(data: unknown, status = 200): Response {
 }
 
 function isAuthorized(req: Request, expectedToken: string): boolean {
-  if (!expectedToken) return true;
+  if (!expectedToken) return process.env.ALLOW_INSECURE_NO_WORKER_TOKEN === "true";
   const header = req.headers.get("authorization") ?? "";
   if (!header.startsWith("Bearer ")) return false;
   const provided = header.slice("Bearer ".length);
@@ -53,6 +53,46 @@ export function startControlServer(params: {
   const coordinator = params.coordinator ?? new SessionCoordinator();
   const controlToken = params.controlToken ?? process.env.WORKER_CONTROL_TOKEN ?? "";
   let browserBusy = false;
+
+  // @arch-flow-step [LOCK] Acquires the session slot, checks persisted running state, and releases the lock on every exit path.
+  const launchBackgroundSession = async (
+    label: "manual" | "bootstrap",
+    errorPrefix: string,
+    start: (slot: { controller: AbortController }) => Promise<unknown>,
+  ): Promise<Response> => {
+    // @arch-flow-step [LOCK] Rejects session launch while a browser action owns the browser.
+    if (browserBusy) {
+      return json({ ok: false, error: "A browser action is currently running." }, 409);
+    }
+    // @arch-flow-step [LOCK] Acquires the coordinator slot synchronously before repository I/O.
+    const slot = coordinator.tryAcquire(label);
+    if (!slot) {
+      return json({ ok: false, error: "A session is already running." }, 409);
+    }
+    try {
+      // @arch-flow-step [AWAIT] Rejects launch when PocketBase already has a running session.
+      const running = await repo.getRunningSession();
+      if (running) {
+        coordinator.release(slot.controller);
+        return json(
+          { ok: false, error: "A session is already running.", session_id: running.id },
+          409,
+        );
+      }
+      // @arch-flow-step [LOCK] Runs the session in the background and releases its slot on completion.
+      void start(slot)
+        .catch((err) => {
+          console.error(errorPrefix, err instanceof Error ? err.message : String(err));
+        })
+        .finally(() => {
+          coordinator.release(slot.controller);
+        });
+      return json({ ok: true, started: true }, 202);
+    } catch (err) {
+      coordinator.release(slot.controller);
+      throw err;
+    }
+  };
 
   const server = Bun.serve({
     port,
@@ -114,10 +154,17 @@ export function startControlServer(params: {
           }
         }
 
-        // @arch-flow-step [LOCK] Validates optional feed_mode and session_post_cap overrides, then acquires manual session lock.
+        // @arch-flow-step [LOCK] Enforces request size and schema before launching a manual session.
         if (req.method === "POST" && pathname === "/sessions/run") {
+          const contentLength = Number(req.headers.get("content-length") ?? "0");
+          if (contentLength > 65_536) {
+            return json({ ok: false, error: "Request body too large." }, 413);
+          }
           let rawBody: unknown = {};
           const rawText = await req.text();
+          if (Buffer.byteLength(rawText, "utf8") > 65_536) {
+            return json({ ok: false, error: "Request body too large." }, 413);
+          }
           if (rawText.trim().length > 0) {
             try {
               rawBody = JSON.parse(rawText);
@@ -131,82 +178,30 @@ export function startControlServer(params: {
             return json({ ok: false, error: parsed.error.message }, 400);
           }
 
-          if (browserBusy) {
-            return json({ ok: false, error: "A browser action is currently running." }, 409);
-          }
-
-          const slot = coordinator.tryAcquire("manual");
-          if (!slot) {
-            return json({ ok: false, error: "A session is already running." }, 409);
-          }
-
-          try {
-            const running = await repo.getRunningSession();
-            if (running) {
-              coordinator.release(slot.controller);
-              return json(
-                { ok: false, error: "A session is already running.", session_id: running.id },
-                409,
-              );
-            }
-
-            void runHarvestSession(repo, browser, {
-              windowLabel: "manual",
-              feedModeOverride: parsed.data.feed_mode as FeedMode | undefined,
-              postCapOverride: parsed.data.session_post_cap,
-              signal: slot.controller.signal,
-              waitIfPaused: () => coordinator.waitIfPaused(slot.controller),
-              onSessionCreated: (id) => coordinator.setSessionId(slot.controller, id),
-            })
-              .catch((err) => {
-                console.error(
-                  "[control-server] manual session error:",
-                  err instanceof Error ? err.message : String(err),
-                );
-              })
-              .finally(() => {
-                coordinator.release(slot.controller);
-              });
-
-            return json({ ok: true, started: true, session_id: slot.sessionId }, 202);
-          } catch (err) {
-            coordinator.release(slot.controller);
-            throw err;
-          }
+          return launchBackgroundSession(
+            "manual",
+            "[control-server] manual session error:",
+            (slot) =>
+              runHarvestSession(repo, browser, {
+                windowLabel: "manual",
+                feedModeOverride: parsed.data.feed_mode as FeedMode | undefined,
+                postCapOverride: parsed.data.session_post_cap,
+                signal: slot.controller.signal,
+                waitIfPaused: () => coordinator.waitIfPaused(slot.controller),
+                onSessionCreated: (id) => coordinator.setSessionId(slot.controller, id),
+              }),
+          );
         }
 
         if (req.method === "POST" && pathname === "/sessions/bootstrap") {
-          const slot = coordinator.tryAcquire("bootstrap");
-          if (!slot) {
-            return json({ ok: false, error: "A session is already running." }, 409);
-          }
-
-          const running = await repo.getRunningSession().catch((err) => {
-            coordinator.release(slot.controller);
-            throw err;
-          });
-          if (running) {
-            coordinator.release(slot.controller);
-            return json(
-              { ok: false, error: "A session is already running.", session_id: running.id },
-              409,
-            );
-          }
-
-          void runBootstrapSession(repo, browser, slot.controller.signal, (id) =>
-            coordinator.setSessionId(slot.controller, id),
-          )
-            .catch((err) => {
-              console.error(
-                "[control-server] bootstrap background error:",
-                err instanceof Error ? err.message : String(err),
-              );
-            })
-            .finally(() => {
-              coordinator.release(slot.controller);
-            });
-
-          return json({ ok: true, started: true, session_id: slot.sessionId }, 202);
+          return launchBackgroundSession(
+            "bootstrap",
+            "[control-server] bootstrap background error:",
+            (slot) =>
+              runBootstrapSession(repo, browser, slot.controller.signal, (id) =>
+                coordinator.setSessionId(slot.controller, id),
+              ),
+          );
         }
 
         if (req.method === "POST" && pathname === "/sessions/pause") {
@@ -253,7 +248,7 @@ export function startControlServer(params: {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         console.error(`[control-server] ${req.method} ${pathname} error:`, message);
-        return json({ ok: false, error: message }, 500);
+        return json({ ok: false, error: "Internal worker error." }, 500);
       }
     },
   });

@@ -89,6 +89,7 @@ async function safeUpdateAuditRun(
 }
 
 let inFlightAudit: Promise<AuditJobResult> | null = null;
+const recordedUsageBatches = new Set<string>();
 
 function getBatchStatePath(): string {
   const dataDir = process.env.SIFT_DATA_DIR || ".sift";
@@ -129,8 +130,9 @@ async function saveBatchState(state: AuditBatchState): Promise<void> {
   await rename(tmpPath, path);
 }
 
-async function clearBatchState(): Promise<void> {
+async function clearBatchState(batchId?: string): Promise<void> {
   await rm(getBatchStatePath(), { force: true });
+  if (batchId) recordedUsageBatches.delete(batchId);
 }
 
 function stripMarkdownFences(raw: string): string {
@@ -282,7 +284,7 @@ async function runAuditJobInner(repo: SiftRepository): Promise<AuditJobResult> {
           completed_at: new Date().toISOString(),
           error_message: errorMsg || `Batch ended with status "${batch.status}".`,
         });
-        await clearBatchState();
+        await clearBatchState(pending.batchId);
         return {
           feedbackCount: pending.postIds.length,
           updatedProfile: false,
@@ -313,7 +315,7 @@ async function runAuditJobInner(repo: SiftRepository): Promise<AuditJobResult> {
           completed_at: new Date().toISOString(),
           error_message: `Invalid batch output: ${message}`,
         });
-        await clearBatchState();
+        await clearBatchState(pending.batchId);
         return {
           feedbackCount: pending.postIds.length,
           updatedProfile: false,
@@ -332,15 +334,18 @@ async function runAuditJobInner(repo: SiftRepository): Promise<AuditJobResult> {
           parsedOutput.outputTokens,
           settings.model_pricing,
         ) * 0.5;
-      await repo.recordUsage({
-        session_id: null,
-        provider: "llm",
-        model: pending.model,
-        operation: "llm_audit_gate",
-        input_tokens: parsedOutput.inputTokens,
-        output_tokens: parsedOutput.outputTokens,
-        estimated_cost_usd: estimatedCostUsd,
-      });
+      if (!recordedUsageBatches.has(pending.batchId)) {
+        await repo.recordUsage({
+          session_id: null,
+          provider: "llm",
+          model: pending.model,
+          operation: "llm_audit_gate",
+          input_tokens: parsedOutput.inputTokens,
+          output_tokens: parsedOutput.outputTokens,
+          estimated_cost_usd: estimatedCostUsd,
+        });
+        recordedUsageBatches.add(pending.batchId);
+      }
 
       // @arch-flow-step [AWAIT] Persists parsed gate decision before patching so retries do not re-download or lose the result.
       await saveBatchState({ ...pending, parsedGate: gate });
@@ -366,7 +371,7 @@ async function runAuditJobInner(repo: SiftRepository): Promise<AuditJobResult> {
         rationale: "Pending audit batch completed, but matching posts are already audited or deleted.",
         completed_at: new Date().toISOString(),
       });
-      await clearBatchState();
+      await clearBatchState(pending.batchId);
       return {
         feedbackCount: 0,
         updatedProfile: false,

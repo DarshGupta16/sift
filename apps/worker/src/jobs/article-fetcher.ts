@@ -19,8 +19,10 @@ export async function runArticleFetcherJob(
 
   let ok = 0;
   let failed = 0;
+  const deadlineMs = Date.now() + 60_000;
 
   for (const post of pending) {
+    if (Date.now() >= deadlineMs) break;
     try {
       const candidates = post.external_urls
         .filter((url) => url && !isXDomain(url))
@@ -33,6 +35,7 @@ export async function runArticleFetcherJob(
 
       let extractedText: string | null = null;
       for (const candidateUrl of candidates) {
+        if (Date.now() >= deadlineMs) break;
         const result = await fetchAndExtractArticle(candidateUrl);
         if (result?.text) {
           extractedText = result.text;

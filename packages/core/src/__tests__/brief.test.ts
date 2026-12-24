@@ -1,7 +1,23 @@
 import { describe, expect, test } from "bun:test";
-import { getLocalDateString, getUtcRangeForLocalDate, normalizeMainFocus } from "../brief";
+import {
+  getLocalDateString,
+  getUtcRangeForLocalDate,
+  isValidCalendarDate,
+  normalizeMainFocus,
+} from "../brief";
 
 describe("brief date helpers", () => {
+  test("validates real calendar dates and rejects impossible dates", () => {
+    for (const date of ["2026-02-31", "2026-04-31", "2025-02-29", "2026-99-99"]) {
+      expect(isValidCalendarDate(date)).toBe(false);
+      expect(() => getUtcRangeForLocalDate(date, "UTC")).toThrow(
+        `Invalid briefDate "${date}": expected a valid YYYY-MM-DD calendar date.`,
+      );
+    }
+    expect(isValidCalendarDate("2024-02-29")).toBe(true);
+    expect(() => getUtcRangeForLocalDate("2024-02-29", "UTC")).not.toThrow();
+  });
+
   test("getLocalDateString formats date in IANA timezone and falls back on invalid timezone", () => {
     const instant = new Date("2026-12-20T20:00:00.000Z");
     expect(getLocalDateString(instant, "Asia/Kolkata")).toBe("2026-12-21");

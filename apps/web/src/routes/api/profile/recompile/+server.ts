@@ -60,6 +60,24 @@ export const POST: RequestHandler = async ({ request }) => {
       });
     }
 
+    // @arch-flow-step Snapshots user feedback fields so concurrent edits are not marked audited.
+    const feedbackVersionSnapshot = new Map<string, { feedback: string; user_note: string | null }>(
+      feedbackPosts.map((p) => [p.id, { feedback: p.feedback, user_note: p.user_note }]),
+    );
+    // @arch-flow-step Rechecks current posts before marking only unchanged feedback as audited.
+    const getUnchangedAuditedIds = async (): Promise<string[]> => {
+      const currentRows = await Promise.all(feedbackPosts.map((p) => repo.getPost(p.id)));
+      const ids: string[] = [];
+      for (const row of currentRows) {
+        if (!row) continue;
+        const snap = feedbackVersionSnapshot.get(row.id);
+        if (snap && row.feedback === snap.feedback && row.user_note === snap.user_note) {
+          ids.push(row.id);
+        }
+      }
+      return ids;
+    };
+
     const llm = await createLlmClient(repo);
     const settings = await repo.getSettings();
     const creds = resolveCurrentCredentials(settings);
@@ -85,7 +103,10 @@ export const POST: RequestHandler = async ({ request }) => {
     }));
 
     if (!gate.should_update) {
-      await repo.markPostsFeedbackAudited(feedbackPosts.map((p) => p.id));
+      const unchangedIds = await getUnchangedAuditedIds();
+      if (unchangedIds.length > 0) {
+        await repo.markPostsFeedbackAudited(unchangedIds);
+      }
       await repo
         .createAuditRun({
           mode: "manual_recompile",
@@ -142,7 +163,10 @@ export const POST: RequestHandler = async ({ request }) => {
       compile_mode: "incremental",
       audit_diff_note: compiled.audit_diff_note || gate.rationale,
     });
-    await repo.markPostsFeedbackAudited(feedbackPosts.map((p) => p.id));
+    const unchangedIds = await getUnchangedAuditedIds();
+    if (unchangedIds.length > 0) {
+      await repo.markPostsFeedbackAudited(unchangedIds);
+    }
     await repo
       .createAuditRun({
         mode: "manual_recompile",

@@ -19,6 +19,7 @@ function removeStaleLocks(profileDir: string): void {
 
 let currentViewOnly = false;
 let viewOnlyQueue: Promise<void> = Promise.resolve();
+const guardedPages = new WeakSet<Page>();
 
 export function isViewOnly(): boolean {
   return currentViewOnly;
@@ -35,25 +36,76 @@ export function setViewOnly(enabled: boolean): Promise<void> {
         stdout: "ignore",
         stderr: "ignore",
       });
-      const timeout = new Promise<void>((resolve) => {
+      let timedOut = false;
+      const timeout = new Promise<{ timedOut: true; code: number }>((resolve) => {
         const timer = setTimeout(() => {
+          timedOut = true;
           try {
             proc.kill("SIGKILL");
           } catch {
             // Process may have already exited.
           }
-          resolve();
+          resolve({ timedOut: true, code: -1 });
         }, 5_000);
         void proc.exited.finally(() => clearTimeout(timer));
       });
-      await Promise.race([proc.exited.then(() => undefined), timeout]);
-      currentViewOnly = enabled;
-    } catch {
-      // Non-fatal on environments without x11vnc
+      const result = await Promise.race([
+        proc.exited.then((code) => ({ timedOut: false, code })),
+        timeout,
+      ]);
+      if (!result.timedOut && result.code === 0) {
+        currentViewOnly = enabled;
+      } else {
+        console.warn(
+          `[browser] x11vnc -R ${mode} failed (${result.timedOut ? "timeout" : `exit ${result.code}`}); keeping view_only=${currentViewOnly}`,
+        );
+      }
+    } catch (err) {
+      if ((err as { code?: string }).code !== "ENOENT") {
+        console.warn("[browser] x11vnc command failed:", err);
+      }
     }
   });
   viewOnlyQueue = next;
   return next;
+}
+
+export async function installReadOnlyGuard(page: Page): Promise<void> {
+  if (guardedPages.has(page)) return;
+  guardedPages.add(page);
+  const mutationNames = [
+    "CreateTweet", "FavoriteTweet", "UnfavoriteTweet", "CreateRetweet",
+    "DeleteRetweet", "CreateBookmark", "DeleteBookmark", "CreateFriendship",
+    "DestroyFriendship", "Follow", "Unfollow",
+  ];
+  const mutationPaths = [
+    "/friendships/create", "/friendships/destroy", "/favorites/create",
+    "/favorites/destroy", "/statuses/retweet", "/statuses/unretweet",
+    "/statuses/update",
+  ];
+  await page.route("**/*", (route) => {
+    const request = route.request();
+    const url = request.url();
+    const method = request.method();
+    let isXHost = false;
+    try {
+      isXHost = ["x.com", "twitter.com", "api.x.com", "api.twitter.com"].includes(
+        new URL(url).hostname.toLowerCase(),
+      );
+    } catch {
+      // Invalid URLs are not X mutations.
+    }
+    if (
+      isXHost &&
+      method === "POST" &&
+      (mutationNames.some((name) => url.includes(name)) ||
+        mutationPaths.some((path) => url.includes(path)))
+    ) {
+      console.error("[read-only-guard] blocked mutating X request:", method, url);
+      return route.abort("blockedbyclient");
+    }
+    return route.continue();
+  });
 }
 
 /**

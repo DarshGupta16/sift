@@ -10,6 +10,14 @@ const morningWindow: ScheduleWindow = {
   jitter_minutes: 30,
   enabled: true,
 };
+const overnightWindow: ScheduleWindow = {
+  id: "overnight",
+  label: "Overnight",
+  start_time: "22:00",
+  end_time: "02:00",
+  jitter_minutes: 30,
+  enabled: true,
+};
 
 describe("scheduler", () => {
   test("computeScheduledMinute is deterministic and inside window bounds", () => {
@@ -68,5 +76,64 @@ describe("scheduler", () => {
       now,
     });
     expect(second).toBeNull();
+  });
+
+  test("overnight target wraps across midnight and remains inside its window", () => {
+    const target = computeScheduledMinute("2026-01-10", overnightWindow);
+    expect(target >= 1320 || target <= 120).toBe(true);
+  });
+
+  test("overnight due checks work before and after midnight and respect run history", () => {
+    let window = overnightWindow;
+    for (
+      let suffix = 0;
+      computeScheduledMinute("2026-01-10", window) < 1320 ||
+      computeScheduledMinute("2026-01-11", window) < 1320;
+      suffix += 1
+    ) {
+      window = { ...overnightWindow, id: `overnight-${suffix}` };
+    }
+    const settings = {
+      onboarding_completed: true as const,
+      x_auth_status: "authenticated" as const,
+      timezone: "UTC",
+      schedule_windows: [window],
+      window_run_history: {},
+    };
+    const beforeMidnight = findDueWindow({
+      settings,
+      hasActiveTasteProfile: true,
+      now: new Date("2026-01-10T23:59:00.000Z"),
+    });
+    expect(beforeMidnight?.window.id).toBe(window.id);
+    expect(beforeMidnight?.localDate).toBe("2026-01-10");
+
+    const afterMidnight = findDueWindow({
+      settings,
+      hasActiveTasteProfile: true,
+      now: new Date("2026-01-11T01:59:00.000Z"),
+    });
+    expect(afterMidnight?.window.id).toBe(window.id);
+    expect(afterMidnight?.localDate).toBe("2026-01-10");
+    if (!afterMidnight) throw new Error("Expected overnight window to be due after midnight");
+
+    expect(
+      findDueWindow({
+        settings: {
+          ...settings,
+          window_run_history: { [window.id]: afterMidnight.localDate },
+        },
+        hasActiveTasteProfile: true,
+        now: new Date("2026-01-11T01:59:00.000Z"),
+      }),
+    ).toBeNull();
+
+    expect(
+      findDueWindow({
+        settings: { ...settings, window_run_history: { [window.id]: "2026-01-10" } },
+        hasActiveTasteProfile: true,
+        now: new Date("2026-01-11T23:59:00.000Z"),
+      })?.window.id,
+    ).toBe(window.id);
   });
 });

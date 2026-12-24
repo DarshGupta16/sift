@@ -62,7 +62,7 @@ function normalizeBaseUrl(baseUrl: string): string {
 export function isOpenAiBatchSupported(baseUrl: string): boolean {
   try {
     const parsed = new URL(baseUrl);
-    return parsed.hostname === "api.openai.com" || parsed.hostname.endsWith(".openai.com");
+    return parsed.protocol === "https:" && parsed.hostname === "api.openai.com";
   } catch {
     return false;
   }

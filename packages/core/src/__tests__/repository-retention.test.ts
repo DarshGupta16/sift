@@ -39,6 +39,73 @@ function makePost(overrides: Partial<Omit<PostRecord, "id">>): Omit<PostRecord, 
 }
 
 describe("MemoryRepository invariants", () => {
+  test("upsert preserves user state and scored fields when incoming record is unscored", async () => {
+    const repo = new MemoryRepository();
+    const original = await repo.upsertPost(
+      makePost({
+        pinned: true,
+        feedback: "down",
+        user_note: "keep this",
+        feedback_audited: true,
+        score_status: "scored",
+        jev_model: "jev-preserved",
+        relevance: 0.91,
+        substance_score: 2,
+        substance_confidence: 0.95,
+        substance_probs: { "0": 0.01, "1": 0.04, "2": 0.95 },
+        is_thread_prob: 0.8,
+        is_breaking_news: 0.9,
+        is_actionable_upcoming: 0.7,
+        watchlist_matches: [{ rule_id: "rule_1", slug: "keep", prob: 0.9 }],
+      }),
+    );
+    const updated = await repo.upsertPost(
+      makePost({
+        pinned: false,
+        feedback: "none",
+        user_note: null,
+        feedback_audited: false,
+        harvested_at: "2026-11-02T00:00:00.000Z",
+        score_status: "unscored",
+        jev_model: "",
+        relevance: 0,
+        substance_score: 0,
+        substance_confidence: 0,
+        substance_probs: { "0": 0, "1": 0, "2": 0 },
+        is_thread_prob: 0,
+        is_breaking_news: 0,
+        is_actionable_upcoming: 0,
+        watchlist_matches: [],
+      }),
+    );
+    expect(updated.id).toBe(original.id);
+    expect(updated.pinned).toBe(true);
+    expect(updated.feedback).toBe("down");
+    expect(updated.user_note).toBe("keep this");
+    expect(updated.feedback_audited).toBe(true);
+    expect(updated.harvested_at).toBe(original.harvested_at);
+    expect(updated.score_status).toBe("scored");
+    expect(updated.jev_model).toBe("jev-preserved");
+    expect(updated.relevance).toBe(0.91);
+    expect(updated.substance_score).toBe(2);
+    expect(updated.substance_confidence).toBe(0.95);
+    expect(updated.substance_probs).toEqual({ "0": 0.01, "1": 0.04, "2": 0.95 });
+    expect(updated.is_thread_prob).toBe(0.8);
+    expect(updated.is_breaking_news).toBe(0.9);
+    expect(updated.is_actionable_upcoming).toBe(0.7);
+    expect(updated.watchlist_matches).toEqual([
+      { rule_id: "rule_1", slug: "keep", prob: 0.9 },
+    ]);
+  });
+
+  test("listPosts excludes posts at until_iso", async () => {
+    const repo = new MemoryRepository();
+    await repo.upsertPost(makePost({ external_id: "before", harvested_at: "2026-11-01T00:00:00.000Z" }));
+    await repo.upsertPost(makePost({ external_id: "boundary", harvested_at: "2026-11-02T00:00:00.000Z" }));
+    const posts = await repo.listPosts({ until_iso: "2026-11-02T00:00:00.000Z" });
+    expect(posts.map((post) => post.external_id)).toEqual(["before"]);
+  });
+
   test("enforces single-browser lock on running sessions", async () => {
     const repo = new MemoryRepository();
     await repo.createSession({

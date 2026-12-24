@@ -4,6 +4,24 @@ import { createLlmClient } from "$lib/server/llm";
 import { getRepo } from "$lib/server/repo";
 import type { RequestHandler } from "./$types";
 
+const PROBE_TIMEOUT_MS = 15_000;
+
+function withTimeout<T>(promise: Promise<T>, label: string, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => {
+      console.warn(`[test-connections] ${label} probe timed out after ${PROBE_TIMEOUT_MS}ms`);
+      resolve(fallback);
+    }, PROBE_TIMEOUT_MS);
+    promise
+      .then((val) => resolve(val))
+      .catch((err) => {
+        console.warn(`[test-connections] ${label} probe failed:`, err);
+        resolve(fallback);
+      })
+      .finally(() => clearTimeout(timer));
+  });
+}
+
 /**
  * @arch-archetype controller
  * @arch-summary Tests live connectivity for Jev, llm_strong_model, and llm_audit_model in parallel during onboarding. Returns per-provider ok flags, model IDs, and truncated error messages.
@@ -33,9 +51,21 @@ export const POST: RequestHandler = async () => {
 
   const llm = await createLlmClient(repo);
   const [jev, strong, audit] = await Promise.all([
-    jevCheck,
-    llm.testSlot("strong"),
-    llm.testSlot("audit"),
+    withTimeout(jevCheck, "Jev", {
+      ok: false,
+      model: "",
+      message: "Jev connection test timed out or failed.",
+    }),
+    withTimeout(llm.testSlot("strong"), "Strong", {
+      ok: false,
+      model: "",
+      error: "Strong connection test timed out or failed.",
+    }),
+    withTimeout(llm.testSlot("audit"), "Audit", {
+      ok: false,
+      model: "",
+      error: "Audit connection test timed out or failed.",
+    }),
   ]);
 
   const llm_strong = {

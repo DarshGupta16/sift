@@ -4,6 +4,8 @@ import { handler } from "./build/handler.js";
 
 const PORT = Number(process.env.PORT || process.env.PUBLIC_PORT || 3000);
 const HOST = process.env.HOST || "0.0.0.0";
+const UPSTREAM_OPEN_TIMEOUT_MS = 10_000;
+const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 const WORKER_NOVNC_WS_URL = (process.env.WORKER_NOVNC_WS_URL || "ws://worker:6080").replace(
   /\/+$/,
   "",
@@ -25,7 +27,7 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
 
 function isAllowedUpgradeOrigin(req: http.IncomingMessage): boolean {
   const origin = req.headers.origin;
-  if (!origin) return true;
+  if (!origin) return false;
   if (ALLOWED_ORIGINS.includes(origin)) return true;
   try {
     const originUrl = new URL(origin);
@@ -62,8 +64,14 @@ server.on("upgrade", (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, (clientWs) => {
     const upstreamUrl = `${WORKER_NOVNC_WS_URL}/websockify`;
     const upstreamWs = new WebSocket(upstreamUrl, ["binary"]);
+    const upstreamTimer = setTimeout(() => {
+      if (upstreamWs.readyState === WebSocket.CONNECTING) {
+        closeBoth(1011, "Worker noVNC WebSocket timed out");
+      }
+    }, UPSTREAM_OPEN_TIMEOUT_MS);
 
     const closeBoth = (code = 1000, reason = "") => {
+      clearTimeout(upstreamTimer);
       if (clientWs.readyState === WebSocket.OPEN || clientWs.readyState === WebSocket.CONNECTING) {
         clientWs.close(code, reason);
       }
@@ -77,12 +85,21 @@ server.on("upgrade", (req, socket, head) => {
 
     clientWs.on("message", (data, isBinary) => {
       if (upstreamWs.readyState === WebSocket.OPEN) {
+        if (upstreamWs.bufferedAmount > MAX_BUFFERED_BYTES) {
+          closeBoth(1013, "Backpressure limit exceeded");
+          return;
+        }
         upstreamWs.send(data, { binary: isBinary });
       }
     });
 
+    upstreamWs.on("open", () => clearTimeout(upstreamTimer));
     upstreamWs.on("message", (data, isBinary) => {
       if (clientWs.readyState === WebSocket.OPEN) {
+        if (clientWs.bufferedAmount > MAX_BUFFERED_BYTES) {
+          closeBoth(1013, "Backpressure limit exceeded");
+          return;
+        }
         clientWs.send(data, { binary: isBinary });
       }
     });

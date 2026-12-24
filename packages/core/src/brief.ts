@@ -71,6 +71,14 @@ function localMidnightToUtcIso(briefDate: string, timezone: string): string {
   }
 }
 
+export function isValidCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  if (!(m >= 1 && m <= 12 && d >= 1 && d <= 31)) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 /**
  * Returns exact UTC ISO bounds `[sinceIso, untilIso)` for a local calendar day
  * `briefDate` (`YYYY-MM-DD`) in `timezone`, handling DST transitions safely.
@@ -79,8 +87,10 @@ export function getUtcRangeForLocalDate(
   briefDate: string,
   timezone: string,
 ): { sinceIso: string; untilIso: string } {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(briefDate)) {
-    throw new Error(`Invalid briefDate "${briefDate}": expected YYYY-MM-DD format.`);
+  if (!isValidCalendarDate(briefDate)) {
+    throw new Error(
+      `Invalid briefDate "${briefDate}": expected a valid YYYY-MM-DD calendar date.`,
+    );
   }
   const [y, m, d] = briefDate.split("-").map(Number);
   const nextDayUtc = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + 1));

@@ -16,6 +16,36 @@ import type {
   WatchlistRuleRecord,
 } from "./types";
 
+function mergeExistingPostForUpsert(
+  existing: PostRecord,
+  incoming: Omit<PostRecord, "id">,
+): Omit<PostRecord, "id"> {
+  const merged = {
+    ...incoming,
+    pinned: existing.pinned,
+    feedback: existing.feedback,
+    user_note: existing.user_note,
+    feedback_audited: existing.feedback_audited,
+    harvested_at: existing.harvested_at,
+  };
+  if (existing.score_status === "scored" && incoming.score_status === "unscored") {
+    return {
+      ...merged,
+      score_status: existing.score_status,
+      jev_model: existing.jev_model,
+      relevance: existing.relevance,
+      substance_score: existing.substance_score,
+      substance_confidence: existing.substance_confidence,
+      substance_probs: existing.substance_probs,
+      is_thread_prob: existing.is_thread_prob,
+      is_breaking_news: existing.is_breaking_news,
+      is_actionable_upcoming: existing.is_actionable_upcoming,
+      watchlist_matches: existing.watchlist_matches,
+    };
+  }
+  return merged;
+}
+
 /**
  * Offline in-memory `SiftRepository` implementing identical lock, versioning,
  * uniqueness, watchlist, usage, and Retention Invariant #7 semantics.
@@ -58,7 +88,10 @@ export class MemoryRepository implements SiftRepository {
     const existing = await this.getPostByExternalId(input.source, input.external_id);
     const { id: _ignored, ...rest } = input;
     if (existing) {
-      const updated: PostRecord = { ...existing, ...structuredClone(rest), id: existing.id };
+      const updated: PostRecord = {
+        ...structuredClone(mergeExistingPostForUpsert(existing, rest)),
+        id: existing.id,
+      };
       this.posts.set(existing.id, updated);
       return structuredClone(updated);
     }
@@ -111,7 +144,7 @@ export class MemoryRepository implements SiftRepository {
     }
     const untilIso = filter.until_iso;
     if (untilIso) {
-      rows = rows.filter((p) => p.harvested_at <= untilIso);
+       rows = rows.filter((p) => p.harvested_at < untilIso);
     }
     if (filter.pinned !== undefined) {
       rows = rows.filter((p) => p.pinned === filter.pinned);

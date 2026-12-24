@@ -229,9 +229,12 @@ async function startBootstrapScrape() {
     const res = await fetch("/api/sessions/bootstrap", { method: "POST" });
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     if (!res.ok) {
-      errorMsg = body.error || "Could not start bootstrap scrape.";
       if (res.status === 409) {
-        startBootstrapPolling();
+        errorMsg =
+          body.error ||
+          "Another browser session is currently running. Wait for it to finish or stop it on the Browser tab, then retry.";
+      } else {
+        errorMsg = body.error || "Could not start bootstrap scrape.";
       }
     } else {
       statusMsg =

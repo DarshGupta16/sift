@@ -14,6 +14,10 @@ while [ ! -S /tmp/.X11-unix/X99 ] && [ "$i" -lt 40 ]; do
   i=$((i + 1))
   sleep 0.25
 done
+if [ ! -S /tmp/.X11-unix/X99 ] || ! kill -0 "$XVFB_PID" 2>/dev/null; then
+  echo "[worker-entrypoint] Xvfb failed to start on :99" >&2
+  exit 1
+fi
 
 fluxbox -display :99 >/dev/null 2>&1 &
 x11vnc -display :99 -forever -shared -nopw -rfbport 5900 -listen 127.0.0.1 >/dev/null 2>&1 &
@@ -28,6 +32,10 @@ while [ "$j" -lt 20 ]; do
   j=$((j + 1))
   sleep 0.2
 done
+if ! kill -0 "$VNC_PID" 2>/dev/null; then
+  echo "[worker-entrypoint] x11vnc failed to stay running on 127.0.0.1:5900" >&2
+  exit 1
+fi
 
 websockify --web=/usr/share/novnc 0.0.0.0:6080 127.0.0.1:5900 >/dev/null 2>&1 &
 

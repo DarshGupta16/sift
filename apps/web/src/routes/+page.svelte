@@ -120,7 +120,7 @@ async function regenerateBrief() {
   <header class="page-head">
     <div>
       <p class="eyebrow">Daily Edition · {data.briefDateLabel}</p>
-      <h1 class="title">Today's Edition</h1>
+      <h1 class="title">{data.editionTitle}</h1>
     </div>
 
     <div class="head-actions">
@@ -149,7 +149,7 @@ async function regenerateBrief() {
 
   {#if data.focusPosts.length === 0 && !data.brief}
     <section class="max-w-2xl py-10 space-y-3">
-      <h2 class="font-serif text-2xl font-medium">No edition published yet today.</h2>
+      <h2 class="font-serif text-2xl font-medium">No edition published for {data.editionDayLabel}.</h2>
       <p class="text-sm leading-relaxed" style="color: var(--sift-muted);">
         Once a harvest session completes, Sift selects up to four standout posts for Main Focus and synthesizes the day's corpus into a calm editorial brief.
       </p>
@@ -199,7 +199,7 @@ async function regenerateBrief() {
             <div class="brief-foot">
               <span>{data.focusPosts.length} focus posts selected</span>
               <span>·</span>
-              <span>Compiled from today's harvest</span>
+              <span>Compiled from {data.editionDayLabel} harvest</span>
             </div>
           </section>
         {/if}
@@ -218,7 +218,7 @@ async function regenerateBrief() {
 
           {#if (data.brief?.watchlist_highlights?.length ?? 0) === 0}
             <p class="text-sm mt-4" style="color: var(--sift-muted);">
-              No watchlist triggers surfaced in today's brief.
+              No watchlist triggers surfaced in {data.editionDayLabel} brief.
             </p>
           {:else}
             <ul class="watch-list">

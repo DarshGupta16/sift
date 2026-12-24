@@ -51,12 +51,27 @@ function buildTweetPreviews(posts: PostRecord[]) {
   return previews;
 }
 
+/**
+ * @arch-archetype route
+ * @arch-summary Loads the Edition brief for today only after today's first completed session; until then it serves yesterday's edition.
+ * @arch-assumes Session start timestamps and the configured timezone are valid.
+ */
 export const load: PageServerLoad = async () => {
+  // @arch-flow-step Load the configured local date and recent session history to determine edition visibility.
   const repo = await getRepo();
   const settings = await repo.getSettings();
-  const briefDate = getTodayDateString(settings.timezone);
-  const { sinceIso, untilIso } = getUtcRangeForLocalDate(briefDate, settings.timezone);
+  const today = getTodayDateString(settings.timezone);
+  const sessions = await repo.listSessions(100);
+  const hasCompletedTodaySession = sessions.some(
+    (session) =>
+      session.status === "completed" &&
+      getDateStringInTimezone(session.started_at, settings.timezone) === today,
+  );
+  const briefDate = hasCompletedTodaySession ? today : getPreviousDateString(today);
+  const briefDateLabel = formatBriefDate(briefDate);
+  const { sinceIso, untilIso } = getUtcRangeForLocalDate(today, settings.timezone);
 
+  // @arch-flow-step Fetch the selected edition and posts for previews.
   const [brief, recentPosts, dayPosts] = await Promise.all([
     repo.getBriefByDate(briefDate),
     repo.listPosts({ limit: 80 }),
@@ -79,7 +94,9 @@ export const load: PageServerLoad = async () => {
 
   return {
     briefDate,
-    briefDateLabel: formatBriefDate(briefDate),
+    briefDateLabel,
+    editionTitle: hasCompletedTodaySession ? "Today's Edition" : "Yesterday's Edition",
+    editionDayLabel: hasCompletedTodaySession ? "today's" : "yesterday's",
     brief,
     briefHtml: brief ? renderSafeMarkdown(brief.daily_summary_md) : "",
     briefReadMinutes: brief ? estimateReadMinutes(brief.daily_summary_md) : 0,
@@ -89,3 +106,28 @@ export const load: PageServerLoad = async () => {
     timeZone: settings.timezone,
   };
 };
+
+/**
+ * @arch-archetype utility
+ * @arch-summary Converts an ISO timestamp to its calendar date in the configured timezone.
+ * @arch-assumes The timestamp and IANA timezone are valid.
+ */
+function getDateStringInTimezone(iso: string, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(iso));
+}
+
+/**
+ * @arch-archetype utility
+ * @arch-summary Returns the calendar date immediately preceding a YYYY-MM-DD date string.
+ * @arch-assumes The input is a valid YYYY-MM-DD date.
+ */
+function getPreviousDateString(dateString: string): string {
+  const date = new Date(`${dateString}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}

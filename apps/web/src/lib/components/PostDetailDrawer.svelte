@@ -1,6 +1,10 @@
 <script lang="ts">
 import type { PostRecord } from "@sift/core";
+import CollectionPicker from "./CollectionPicker.svelte";
 import { formatPct, formatShortDate, safeHref } from "$lib/format";
+import { renderSafeMarkdown } from "$lib/markdown";
+import { outboxStore } from "$lib/offline/outbox.svelte";
+import { toastStore } from "$lib/stores/toast.svelte";
 
 interface Props {
   post: PostRecord;
@@ -15,6 +19,7 @@ interface Props {
   onFeedback?: (direction: "up" | "down") => void;
   onPin?: () => void;
   onSaveNote?: (text: string) => boolean | Promise<boolean>;
+  onSaveSavedNote?: (text: string) => boolean | Promise<boolean>;
 }
 
 let {
@@ -30,31 +35,98 @@ let {
   onFeedback,
   onPin,
   onSaveNote,
+  onSaveSavedNote,
 }: Props = $props();
 
+// Feedback note (user_note) state — only shown after clicking Keep/Less or clicking Feedback chip
 // svelte-ignore state_referenced_locally
-let draft = $state(post.user_note ?? "");
+let feedbackDraft = $state(post.user_note ?? "");
+let feedbackOpen = $state(false);
+let feedbackSaving = $state(false);
+
+// Saved/collection markdown note (saved_note) state — completely separate from feedback
 // svelte-ignore state_referenced_locally
-let noteSaved = $state(Boolean(post.user_note));
-let textarea = $state<HTMLTextAreaElement | null>(null);
+let savedDraft = $state(post.saved_note ?? "");
+let savedEditing = $state(false);
+let savedNoteSaving = $state(false);
+let savedTextarea = $state<HTMLTextAreaElement | null>(null);
+
+let lastPostId = $state("");
+$effect(() => {
+  if (post.id !== lastPostId) {
+    lastPostId = post.id;
+    feedbackDraft = post.user_note ?? "";
+    savedDraft = post.saved_note ?? "";
+    feedbackOpen = false;
+    savedEditing = focusNoteOnOpen || false;
+  }
+});
+
 let postHref = $derived(safeHref(post.url));
 let externalLinks = $derived(
   post.external_urls
     .map((url) => ({ url, href: safeHref(url) }))
     .filter((link): link is { url: string; href: string } => link.href !== null),
 );
+let renderedSavedNote = $derived(renderSafeMarkdown(savedDraft));
 
 function pad(n: number): string {
   return String(n).padStart(2, "0");
 }
 
-async function submitNote() {
+function handleFeedbackClick(direction: "up" | "down") {
+  const willUnset = post.feedback === direction;
+  onFeedback?.(direction);
+  if (willUnset) {
+    feedbackOpen = false;
+  } else {
+    feedbackDraft = post.user_note ?? "";
+    feedbackOpen = true;
+  }
+}
+
+async function submitFeedbackNote() {
   if (!onSaveNote) return;
-  const value = draft.trim();
-  const ok = await onSaveNote(value);
-  if (ok !== false) {
-    draft = value;
-    noteSaved = value.length > 0;
+  feedbackSaving = true;
+  try {
+    const value = feedbackDraft.trim();
+    const ok = await onSaveNote(value);
+    if (ok !== false) {
+      feedbackDraft = value;
+      feedbackOpen = false;
+    }
+  } finally {
+    feedbackSaving = false;
+  }
+}
+
+async function submitSavedNote() {
+  savedNoteSaving = true;
+  const trimmed = savedDraft.trim();
+  try {
+    if (onSaveSavedNote) {
+      const ok = await onSaveSavedNote(trimmed);
+      if (ok !== false) {
+        savedDraft = trimmed;
+        savedEditing = false;
+      }
+      return;
+    }
+    const res = await outboxStore.executeOrQueue({
+      kind: "post_patch",
+      url: `/api/posts/${post.id}`,
+      method: "PATCH",
+      recordId: post.id,
+      patch: { saved_note: trimmed.length > 0 ? trimmed : null },
+    });
+    if (!res.ok) {
+      toastStore.show(res.error || "Could not save note.", "error");
+      return;
+    }
+    savedDraft = trimmed;
+    savedEditing = false;
+  } finally {
+    savedNoteSaving = false;
   }
 }
 
@@ -68,8 +140,8 @@ $effect(() => {
 });
 
 $effect(() => {
-  if (focusNoteOnOpen && textarea) {
-    textarea.focus();
+  if ((focusNoteOnOpen || savedEditing) && savedTextarea) {
+    savedTextarea.focus();
   }
 });
 </script>
@@ -141,7 +213,7 @@ $effect(() => {
         type="button"
         class="chip-btn keep {post.feedback === 'up' ? 'active' : ''}"
         disabled={saving}
-        onclick={() => onFeedback?.("up")}
+        onclick={() => handleFeedbackClick("up")}
         aria-pressed={post.feedback === "up"}
       >
         ↑ Keep
@@ -150,11 +222,23 @@ $effect(() => {
         type="button"
         class="chip-btn less {post.feedback === 'down' ? 'active' : ''}"
         disabled={saving}
-        onclick={() => onFeedback?.("down")}
+        onclick={() => handleFeedbackClick("down")}
         aria-pressed={post.feedback === "down"}
       >
         ↓ Less
       </button>
+      {#if post.feedback !== "none"}
+        <button
+          type="button"
+          class="chip-btn note {post.user_note ? 'has-note' : ''}"
+          onclick={() => (feedbackOpen = !feedbackOpen)}
+          aria-expanded={feedbackOpen}
+          title="View or edit feedback note"
+        >
+          Feedback
+        </button>
+      {/if}
+      <CollectionPicker postId={post.id} />
       <button
         type="button"
         class="chip-btn pin {post.pinned ? 'active' : ''}"
@@ -170,18 +254,133 @@ $effect(() => {
       {/if}
     </div>
 
-    <div class="note-box">
-      <label for="drawerNote">Private note</label>
-      <textarea
-        id="drawerNote"
-        bind:this={textarea}
-        bind:value={draft}
-        placeholder="Why does this match or miss your taste?"
-      ></textarea>
-      <div class="note-foot">
-        <button type="button" class="chip-btn" disabled={saving} onclick={submitNote}>Save note</button>
-        <span class="note-status">{noteSaved ? "Saved" : ""}</span>
+    {#if feedbackOpen && post.feedback !== "none"}
+      <div class="inline-feedback">
+        <input
+          type="text"
+          bind:value={feedbackDraft}
+          placeholder="Why does this match or miss?"
+          aria-label="Feedback"
+          class="sift-input"
+        />
+        <button
+          type="button"
+          class="chip-btn"
+          disabled={saving || feedbackSaving}
+          onclick={submitFeedbackNote}
+        >
+          Save
+        </button>
+        <button type="button" class="linkish" onclick={() => (feedbackOpen = false)}>Close</button>
       </div>
+    {/if}
+
+    <div class="note-box">
+      <div class="note-head-row">
+        <label for="drawerSavedNote">Notes <small>(Markdown)</small></label>
+        {#if !savedEditing}
+          <button
+            type="button"
+            class="linkish"
+            onclick={() => (savedEditing = true)}
+          >
+            {savedDraft.trim() ? "Edit" : "+ Add note"}
+          </button>
+        {/if}
+      </div>
+
+      {#if savedEditing}
+        <textarea
+          id="drawerSavedNote"
+          bind:this={savedTextarea}
+          bind:value={savedDraft}
+          placeholder="Write personal notes in Markdown…"
+          rows="5"
+        ></textarea>
+        <div class="note-foot">
+          <button
+            type="button"
+            class="chip-btn"
+            disabled={savedNoteSaving}
+            onclick={submitSavedNote}
+          >
+            {savedNoteSaving ? "Saving…" : "Save note"}
+          </button>
+          <button
+            type="button"
+            class="linkish"
+            onclick={() => {
+              savedDraft = post.saved_note ?? "";
+              savedEditing = false;
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+      {:else if savedDraft.trim()}
+        <div class="markdown-note">
+          {@html renderedSavedNote}
+        </div>
+      {:else}
+        <p class="note-empty">No notes yet.</p>
+      {/if}
     </div>
   </div>
 </div>
+
+<style>
+  .inline-feedback {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+  }
+
+  .inline-feedback .sift-input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .note-head-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.45rem;
+  }
+
+  .note-head-row small {
+    color: var(--sift-muted);
+    font-weight: 400;
+    margin-left: 0.25rem;
+  }
+
+  .note-empty {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--sift-muted);
+  }
+
+  .markdown-note {
+    font-size: 0.9rem;
+    line-height: 1.55;
+    color: var(--sift-text);
+  }
+
+  .markdown-note :global(p) {
+    margin: 0 0 0.5rem;
+  }
+
+  .markdown-note :global(p:last-child) {
+    margin-bottom: 0;
+  }
+
+  .markdown-note :global(pre),
+  .markdown-note :global(code) {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.82em;
+  }
+
+  .markdown-note :global(a) {
+    color: var(--sift-accent);
+  }
+</style>

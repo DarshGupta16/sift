@@ -10,13 +10,13 @@ const STATIC_CACHE = `sift-static-${version}`;
 const PAGE_CACHE = `sift-pages-${version}`;
 const FONT_CACHE = "sift-fonts-v1";
 const ASSETS = [...build, ...files];
-const SWR_ROUTES = new Set(["/", "/feed", "/watchlist", "/analytics", "/settings", "/audits"]);
+const SWR_ROUTES = new Set(["/", "/feed", "/watchlist", "/collections", "/analytics", "/settings", "/audits"]);
 const NEVER = ["/api/events", "/api/novnc/ws", "/api/health", "/api/sessions/", "/api/browser/", "/browser", "/onboarding"];
-const OFFLINE = `<!doctype html><html><meta name="viewport" content="width=device-width"><meta name="theme-color" content="#f6f3ec"><style>body{margin:0;background:#f6f3ec;color:#1a1916;font:16px system-ui}main{max-width:38rem;margin:15vh auto;padding:2rem}h1{font:40px Georgia}a{color:#8c2d19;margin-right:1rem}</style><main><h1>You're offline.</h1><p>This page isn't available in your offline cache yet.</p><a href="/">Edition</a><a href="/feed">Feed</a></main></html>`;
+const OFFLINE = `<!doctype html><html><meta name="viewport" content="width=device-width"><meta name="theme-color" content="#f6f3ec"><style>body{margin:0;background:#f6f3ec;color:#1a1916;font:16px system-ui}main{max-width:38rem;margin:15vh auto;padding:2rem}h1{font:40px Georgia}a{color:#8c2d19;margin-right:1rem}</style><main><h1>You're offline.</h1><p>This page isn't available in your offline cache yet.</p><a href="/">Edition</a><a href="/feed">Feed</a><a href="/collections">Collections</a></main></html>`;
 const isSwrRoute = (path: string) => {
   // @arch-flow-step Normalizes SvelteKit data URLs to the owning route before allowlisting.
   const normalized = path.replace(/\/__data\.json$/, "").replace(/\/$/, "") || "/";
-  return SWR_ROUTES.has(normalized);
+  return SWR_ROUTES.has(normalized) || normalized.startsWith("/collections/");
 };
 async function purgeRouteCaches(paths?: string[]) {
   // @arch-flow-step Removes only route HTML and data cache entries affected by a mutation.
@@ -24,7 +24,13 @@ async function purgeRouteCaches(paths?: string[]) {
   if (!paths) { await cache.keys().then((keys) => Promise.all(keys.map((key) => cache.delete(key)))); return; }
   for (const path of paths) for (const key of await cache.keys()) {
     const url = new URL(key.url);
-    if (url.pathname === path || url.pathname === `${path.replace(/\/$/, "")}/__data.json`) await cache.delete(key);
+    const normalized = url.pathname.replace(/\/__data\.json$/, "").replace(/\/$/, "") || "/";
+    if (path.endsWith("/*")) {
+      const prefix = path.slice(0, -1);
+      if (normalized.startsWith(prefix)) await cache.delete(key);
+    } else if (url.pathname === path || url.pathname === `${path.replace(/\/$/, "")}/__data.json`) {
+      await cache.delete(key);
+    }
   }
 }
 self.addEventListener("install", (event) => {
@@ -42,7 +48,21 @@ self.addEventListener("fetch", (event: FetchEvent) => {
     event.respondWith(fetch(request).then((response) => {
       if (response.ok && url.origin === self.location.origin && url.pathname.startsWith("/api/")) {
         const p = url.pathname;
-        const paths = p.startsWith("/api/posts/") ? ["/", "/feed", "/watchlist", "/audits"] : p === "/api/settings" ? undefined : p.startsWith("/api/watchlist") ? ["/watchlist", "/"] : p.startsWith("/api/brief/") ? ["/"] : p.startsWith("/api/profile") ? ["/settings", "/audits"] : p.startsWith("/api/audits/") ? ["/audits", "/settings"] : [];
+        const paths = p.startsWith("/api/posts/")
+          ? ["/", "/feed", "/watchlist", "/audits", "/collections", "/collections/*"]
+          : p.startsWith("/api/collections")
+            ? ["/", "/feed", "/collections", "/collections/*"]
+            : p === "/api/settings"
+              ? undefined
+              : p.startsWith("/api/watchlist")
+                ? ["/watchlist", "/"]
+                : p.startsWith("/api/brief/")
+                  ? ["/"]
+                  : p.startsWith("/api/profile")
+                    ? ["/settings", "/audits"]
+                    : p.startsWith("/api/audits/")
+                      ? ["/audits", "/settings"]
+                      : [];
         event.waitUntil(purgeRouteCaches(paths));
       }
       return response;

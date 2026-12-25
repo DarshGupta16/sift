@@ -300,4 +300,66 @@ describe("MemoryRepository invariants", () => {
     await expect(repo.updateWatchlistRule(r2.id, { slug: r1.slug })).rejects.toThrow(/Duplicate/);
     await expect(repo.pruneExpiredData("not-a-date", 14, 30)).rejects.toThrow(/Invalid nowIso/);
   });
+
+  test("collections protect saved posts from TTL pruning and keep saved_note independent", async () => {
+    const repo = new MemoryRepository();
+    const oldDate = "2026-11-01T00:00:00.000Z";
+    const nowDate = "2026-12-20T00:00:00.000Z";
+
+    const saved = await repo.upsertPost(
+      makePost({
+        external_id: "saved_1",
+        harvested_at: oldDate,
+        pinned: false,
+        saved_note: "**Great** architecture note",
+        feedback_audited: true,
+      }),
+    );
+    const unsaved = await repo.upsertPost(
+      makePost({ external_id: "unsaved_1", harvested_at: oldDate, pinned: false }),
+    );
+    const colA = await repo.createCollection({
+      name: "Architecture",
+      description: "System design posts",
+      color: "blue",
+      icon: "bookmark",
+    });
+    const colB = await repo.createCollection({
+      name: "To Read",
+      description: "",
+      color: "amber",
+      icon: "book",
+    });
+
+    await repo.addPostToCollection(colA.id, saved.id);
+    await repo.addPostToCollection(colB.id, saved.id);
+    // Idempotent duplicate add
+    await repo.addPostToCollection(colA.id, saved.id);
+
+    expect((await repo.getCollection(colA.id))?.item_count).toBe(1);
+    expect(await repo.getPostCollectionMap([saved.id, unsaved.id])).toEqual({
+      [saved.id]: [colA.id, colB.id],
+    });
+
+    const result = await repo.pruneExpiredData(nowDate, 14, 30);
+    expect(result.posts_deleted).toBe(1);
+    expect(await repo.getPost(unsaved.id)).toBeNull();
+    expect(await repo.getPost(saved.id)).not.toBeNull();
+
+    // Upsert preserves saved_note
+    const reharvested = await repo.upsertPost(
+      makePost({ external_id: "saved_1", harvested_at: nowDate, saved_note: null }),
+    );
+    expect(reharvested.saved_note).toBe("**Great** architecture note");
+
+    // Deleting a collection does not delete the post or its saved_note
+    await repo.deleteCollection(colA.id);
+    await repo.deleteCollection(colB.id);
+    const stillThere = await repo.getPost(saved.id);
+    expect(stillThere).not.toBeNull();
+    expect(stillThere?.saved_note).toBe("**Great** architecture note");
+
+    // saved_note alone does not make a post appear in unaudited feedback queue
+    expect(await repo.listUnauditedFeedbackPosts()).toEqual([]);
+  });
 });

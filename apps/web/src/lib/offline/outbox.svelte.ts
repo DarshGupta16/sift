@@ -1,8 +1,24 @@
 import type { PostRecord } from "@sift/core";
 import { networkStore, sendSwInvalidate } from "$lib/stores/network.svelte";
 import { toastStore } from "$lib/stores/toast.svelte";
-export type OfflineOpKind = "post_patch" | "settings_patch" | "watchlist_patch" | "watchlist_delete";
-export interface OfflineOp { id?: number; kind: OfflineOpKind; url: string; method: "PATCH" | "DELETE"; recordId?: string; patch: Record<string, unknown> | null; clientUpdatedAt: string }
+export type OfflineOpKind =
+  | "post_patch"
+  | "settings_patch"
+  | "watchlist_patch"
+  | "watchlist_delete"
+  | "collection_patch"
+  | "collection_item_add"
+  | "collection_item_remove";
+export interface OfflineOp {
+  id?: number;
+  kind: OfflineOpKind;
+  url: string;
+  method: "PATCH" | "PUT" | "DELETE";
+  recordId?: string;
+  collectionId?: string;
+  patch: Record<string, unknown> | null;
+  clientUpdatedAt: string;
+}
 type SettingsPatch = Record<string, unknown>;
 /**
  * @arch-archetype state-store
@@ -15,6 +31,8 @@ class OutboxStore {
   settingsPatch = $state<SettingsPatch | null>(null);
   watchlistPatches = $state<Record<string, { enabled?: boolean }>>({});
   deletedWatchlistIds = $state<Record<string, true>>({});
+  collectionPatches = $state<Record<string, Record<string, unknown>>>({});
+  collectionMembershipDeltas = $state<Record<string, Record<string, boolean>>>({});
   pendingCount = $state(0);
   ready = $state(false);
   private db: Promise<IDBDatabase> | null = null;
@@ -46,13 +64,25 @@ class OutboxStore {
     const ops = (await this.all()).sort((a,b) => a.clientUpdatedAt.localeCompare(b.clientUpdatedAt) || (a.id ?? 0) - (b.id ?? 0));
     const posts: Record<string, Partial<PostRecord>> = {}; let settings: SettingsPatch | null = null;
     const watch: Record<string, { enabled?: boolean }> = {}; const deleted: Record<string, true> = {};
+    const colPatches: Record<string, Record<string, unknown>> = {};
+    const colDeltas: Record<string, Record<string, boolean>> = {};
     for (const op of ops) {
       if (op.kind === "post_patch" && op.recordId && op.patch) posts[op.recordId] = { ...posts[op.recordId], ...op.patch } as Partial<PostRecord>;
       if (op.kind === "settings_patch" && op.patch) settings = { ...(settings ?? {}), ...op.patch };
       if (op.kind === "watchlist_patch" && op.recordId && op.patch) watch[op.recordId] = { ...watch[op.recordId], ...op.patch };
       if (op.kind === "watchlist_delete" && op.recordId) deleted[op.recordId] = true;
+      if (op.kind === "collection_patch" && op.recordId && op.patch) colPatches[op.recordId] = { ...colPatches[op.recordId], ...op.patch };
+      if (op.kind === "collection_item_add" && op.recordId && op.collectionId) {
+        if (!colDeltas[op.recordId]) colDeltas[op.recordId] = {};
+        colDeltas[op.recordId][op.collectionId] = true;
+      }
+      if (op.kind === "collection_item_remove" && op.recordId && op.collectionId) {
+        if (!colDeltas[op.recordId]) colDeltas[op.recordId] = {};
+        colDeltas[op.recordId][op.collectionId] = false;
+      }
     }
     this.postPatches = posts; this.settingsPatch = settings; this.watchlistPatches = watch; this.deletedWatchlistIds = deleted;
+    this.collectionPatches = colPatches; this.collectionMembershipDeltas = colDeltas;
     this.pendingCount = ops.length; networkStore.pendingCount = ops.length;
   }
   async init() {
@@ -61,6 +91,16 @@ class OutboxStore {
     finally { this.ready = true; }
   }
   applyPostOverlay(post: PostRecord) { return { ...post, ...this.postPatches[post.id] }; }
+  applyPostCollectionIds(postId: string, baseIds: string[]): string[] {
+    const deltas = this.collectionMembershipDeltas[postId];
+    if (!deltas) return baseIds;
+    const next = new Set(baseIds);
+    for (const [colId, present] of Object.entries(deltas)) {
+      if (present) next.add(colId);
+      else next.delete(colId);
+    }
+    return [...next];
+  }
   // @arch-flow-step Sends immediately online or persists a replayable operation on offline/network failure.
   async executeOrQueue(params: Omit<OfflineOp, "clientUpdatedAt" | "id">): Promise<{ queued: boolean; ok: boolean; data?: unknown; error?: string }> {
     const op: OfflineOp = { ...params, clientUpdatedAt: new Date().toISOString() };

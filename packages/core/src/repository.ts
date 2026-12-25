@@ -9,6 +9,9 @@ import { createDefaultSettings } from "./defaults";
 import type {
   AuditRunRecord,
   BriefRecord,
+  CollectionItemRecord,
+  CollectionRecord,
+  CollectionWithCount,
   ParserMappingRecord,
   PostListFilter,
   PostRecord,
@@ -58,6 +61,7 @@ function mergeExistingPostForUpsert(
     pinned: existing.pinned,
     feedback: existing.feedback,
     user_note: existing.user_note,
+    saved_note: existing.saved_note ?? null,
     feedback_audited: existing.feedback_audited,
     harvested_at: existing.harvested_at,
   };
@@ -580,6 +584,7 @@ export class PocketBaseRepository implements SiftRepository {
   /**
    * Enforces Hard Invariant #7:
    * - Never deletes `pinned == true` posts.
+   * - Never deletes posts belonging to at least one collection (`collection_items`).
    * - Never deletes unpinned posts with unaudited actionable feedback
    *   (`feedback == "down"` or non-empty `user_note` while `feedback_audited == false`).
    * - Never prunes `usage_logs`.
@@ -598,12 +603,21 @@ export class PocketBaseRepository implements SiftRepository {
     const postCutoffIso = new Date(nowMs - safePostTtlDays * 86_400_000).toISOString();
     const seenCutoffIso = new Date(nowMs - safeSeenTtlDays * 86_400_000).toISOString();
 
-    const oldPosts = await this.pb.collection(COLLECTIONS.posts).getFullList<PostRecord>({
-      filter: `pinned = false && harvested_at != "" && harvested_at < "${escapeFilterValue(postCutoffIso)}"`,
-    });
+    const [oldPosts, savedItems] = await Promise.all([
+      this.pb.collection(COLLECTIONS.posts).getFullList<PostRecord>({
+        filter: `pinned = false && harvested_at != "" && harvested_at < "${escapeFilterValue(postCutoffIso)}"`,
+      }),
+      this.pb.collection(COLLECTIONS.collectionItems).getFullList<Pick<CollectionItemRecord, "post_id">>({
+        fields: "post_id",
+      }),
+    ]);
+    const savedPostIds = new Set(savedItems.map((item) => item.post_id));
 
     let postsDeleted = 0;
     for (const post of oldPosts) {
+      if (savedPostIds.has(post.id)) {
+        continue;
+      }
       const hasActionableFeedback = post.feedback === "down" || Boolean(post.user_note?.trim());
       if (hasActionableFeedback && !post.feedback_audited) {
         continue;
@@ -626,5 +640,156 @@ export class PocketBaseRepository implements SiftRepository {
       posts_deleted: postsDeleted,
       seen_items_deleted: seenItemsDeleted,
     };
+  }
+
+  async listCollections(): Promise<CollectionWithCount[]> {
+    const [collections, items] = await Promise.all([
+      this.pb.collection(COLLECTIONS.collections).getFullList<CollectionRecord>({
+        sort: "name",
+      }),
+      this.pb
+        .collection(COLLECTIONS.collectionItems)
+        .getFullList<Pick<CollectionItemRecord, "collection_id">>({
+          fields: "collection_id",
+        }),
+    ]);
+    const counts = new Map<string, number>();
+    for (const item of items) {
+      counts.set(item.collection_id, (counts.get(item.collection_id) ?? 0) + 1);
+    }
+    return collections.map((col) => ({
+      ...col,
+      description: col.description ?? "",
+      color: col.color || "slate",
+      icon: col.icon || "bookmark",
+      item_count: counts.get(col.id) ?? 0,
+    }));
+  }
+
+  async getCollection(id: string): Promise<CollectionWithCount | null> {
+    try {
+      const [col, items] = await Promise.all([
+        this.pb.collection(COLLECTIONS.collections).getOne<CollectionRecord>(id),
+        this.pb
+          .collection(COLLECTIONS.collectionItems)
+          .getFullList<Pick<CollectionItemRecord, "id">>({
+            filter: `collection_id = "${escapeFilterValue(id)}"`,
+            fields: "id",
+          }),
+      ]);
+      return {
+        ...col,
+        description: col.description ?? "",
+        color: col.color || "slate",
+        icon: col.icon || "bookmark",
+        item_count: items.length,
+      };
+    } catch (err) {
+      if (isNotFoundError(err)) return null;
+      throw err;
+    }
+  }
+
+  async createCollection(
+    input: Pick<CollectionRecord, "name" | "description" | "color" | "icon">,
+  ): Promise<CollectionRecord> {
+    return this.pb.collection(COLLECTIONS.collections).create<CollectionRecord>({
+      name: input.name.trim(),
+      description: (input.description ?? "").trim(),
+      color: input.color,
+      icon: input.icon,
+    });
+  }
+
+  async updateCollection(
+    id: string,
+    patch: Partial<
+      Pick<CollectionRecord, "name" | "description" | "color" | "icon" | "field_updated_at">
+    >,
+  ): Promise<CollectionRecord> {
+    const clean: Record<string, unknown> = { ...patch };
+    if (typeof clean.name === "string") clean.name = clean.name.trim();
+    if (typeof clean.description === "string") clean.description = clean.description.trim();
+    return this.pb.collection(COLLECTIONS.collections).update<CollectionRecord>(id, clean);
+  }
+
+  async deleteCollection(id: string): Promise<void> {
+    await this.pb.collection(COLLECTIONS.collections).delete(id);
+  }
+
+  async listCollectionPosts(collectionId: string): Promise<PostRecord[]> {
+    const items = await this.pb
+      .collection(COLLECTIONS.collectionItems)
+      .getFullList<CollectionItemRecord & { expand?: { post_id?: PostRecord } }>({
+        filter: `collection_id = "${escapeFilterValue(collectionId)}"`,
+        sort: "-added_at",
+        expand: "post_id",
+      });
+    const posts: PostRecord[] = [];
+    for (const item of items) {
+      if (item.expand?.post_id) {
+        posts.push(item.expand.post_id);
+      }
+    }
+    return posts;
+  }
+
+  async getPostCollectionMap(postIds?: string[]): Promise<Record<string, string[]>> {
+    if (postIds && postIds.length === 0) return {};
+    const items = await this.pb
+      .collection(COLLECTIONS.collectionItems)
+      .getFullList<Pick<CollectionItemRecord, "collection_id" | "post_id">>({
+        fields: "collection_id,post_id",
+      });
+    const allowed = postIds ? new Set(postIds) : null;
+    const map: Record<string, string[]> = {};
+    for (const item of items) {
+      if (allowed && !allowed.has(item.post_id)) continue;
+      if (!map[item.post_id]) map[item.post_id] = [];
+      map[item.post_id].push(item.collection_id);
+    }
+    return map;
+  }
+
+  async addPostToCollection(collectionId: string, postId: string): Promise<CollectionItemRecord> {
+    try {
+      return await this.pb
+        .collection(COLLECTIONS.collectionItems)
+        .getFirstListItem<CollectionItemRecord>(
+          `collection_id = "${escapeFilterValue(collectionId)}" && post_id = "${escapeFilterValue(postId)}"`,
+        );
+    } catch (err) {
+      if (!isNotFoundError(err)) throw err;
+    }
+    try {
+      return await this.pb.collection(COLLECTIONS.collectionItems).create<CollectionItemRecord>({
+        collection_id: collectionId,
+        post_id: postId,
+        added_at: new Date().toISOString(),
+      });
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        return this.pb
+          .collection(COLLECTIONS.collectionItems)
+          .getFirstListItem<CollectionItemRecord>(
+            `collection_id = "${escapeFilterValue(collectionId)}" && post_id = "${escapeFilterValue(postId)}"`,
+          );
+      }
+      throw err;
+    }
+  }
+
+  async removePostFromCollection(collectionId: string, postId: string): Promise<void> {
+    try {
+      const existing = await this.pb
+        .collection(COLLECTIONS.collectionItems)
+        .getFirstListItem<CollectionItemRecord>(
+          `collection_id = "${escapeFilterValue(collectionId)}" && post_id = "${escapeFilterValue(postId)}"`,
+        );
+      await this.pb.collection(COLLECTIONS.collectionItems).delete(existing.id);
+    } catch (err) {
+      if (isNotFoundError(err)) return;
+      throw err;
+    }
   }
 }

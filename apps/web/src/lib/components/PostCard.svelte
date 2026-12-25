@@ -1,5 +1,6 @@
 <script lang="ts">
 import type { FeedbackValue, PostRecord } from "@sift/core";
+import CollectionPicker from "./CollectionPicker.svelte";
 import { formatPct, formatShortDate, safeHref } from "$lib/format";
 import { outboxStore } from "$lib/offline/outbox.svelte";
 
@@ -15,29 +16,39 @@ let { post, timeZone, highlightReason = "", matchedRuleLabels = [], onUpdate }: 
 let displayPost = $derived(outboxStore.applyPostOverlay(post));
 
 let expanded = $state(false);
-let noteOpen = $state(false);
-let noteDraft = $state("");
+let feedbackOpen = $state(false);
+let feedbackDraft = $state("");
 let lastPostId = $state("");
 let saving = $state(false);
 let saveError = $state("");
 
 $effect(() => {
-  if (post.id !== lastPostId || !noteOpen) {
+  if (post.id !== lastPostId || !feedbackOpen) {
     lastPostId = post.id;
-    noteDraft = displayPost.user_note ?? "";
+    feedbackDraft = displayPost.user_note ?? "";
   }
 });
 
 async function patchPost(payload: {
   feedback?: FeedbackValue;
   user_note?: string | null;
+  saved_note?: string | null;
   pinned?: boolean;
 }): Promise<boolean> {
   saving = true;
   saveError = "";
   try {
-    const result = await outboxStore.executeOrQueue({ kind: "post_patch", url: `/api/posts/${post.id}`, method: "PATCH", recordId: post.id, patch: payload });
-    if (!result.ok) { saveError = result.error || "Could not save change."; return false; }
+    const result = await outboxStore.executeOrQueue({
+      kind: "post_patch",
+      url: `/api/posts/${post.id}`,
+      method: "PATCH",
+      recordId: post.id,
+      patch: payload,
+    });
+    if (!result.ok) {
+      saveError = result.error || "Could not save change.";
+      return false;
+    }
     if (!result.queued) onUpdate?.(result.data as PostRecord);
     return true;
   } catch (err) {
@@ -50,6 +61,12 @@ async function patchPost(payload: {
 
 function toggleFeedback(next: "up" | "down") {
   const value: FeedbackValue = displayPost.feedback === next ? "none" : next;
+  if (value === "none") {
+    feedbackOpen = false;
+  } else {
+    feedbackDraft = displayPost.user_note ?? "";
+    feedbackOpen = true;
+  }
   void patchPost({ feedback: value });
 }
 
@@ -57,11 +74,11 @@ function togglePin() {
   void patchPost({ pinned: !displayPost.pinned });
 }
 
-async function saveNote() {
-  const trimmed = noteDraft.trim();
+async function saveFeedbackNote() {
+  const trimmed = feedbackDraft.trim();
   const ok = await patchPost({ user_note: trimmed.length > 0 ? trimmed : null });
   if (ok) {
-    noteOpen = false;
+    feedbackOpen = false;
   }
 }
 
@@ -173,14 +190,18 @@ let hasLongContent = $derived(
       >
         ↓ Less
       </button>
-      <button
-        type="button"
-        class="chip-btn note {displayPost.user_note ? 'has-note' : ''}"
-        onclick={() => (noteOpen = !noteOpen)}
-        title="Add a private note"
-      >
-        {displayPost.user_note ? "Note saved" : "Note"}
-      </button>
+      {#if displayPost.feedback !== "none"}
+        <button
+          type="button"
+          class="chip-btn note {displayPost.user_note ? 'has-note' : ''}"
+          onclick={() => (feedbackOpen = !feedbackOpen)}
+          aria-expanded={feedbackOpen}
+          title="View or edit feedback note"
+        >
+          Feedback
+        </button>
+      {/if}
+      <CollectionPicker postId={displayPost.id} compact />
       <button
         type="button"
         class="chip-btn pin {displayPost.pinned ? 'active' : ''}"
@@ -221,19 +242,19 @@ let hasLongContent = $derived(
     <p class="feed-save-error" role="alert">{saveError}</p>
   {/if}
 
-  {#if noteOpen}
+  {#if feedbackOpen && displayPost.feedback !== "none"}
     <div class="feed-note">
       <input
         type="text"
-        bind:value={noteDraft}
-        placeholder="Why does this match or miss your taste?"
-        aria-label="Private note"
+        bind:value={feedbackDraft}
+        placeholder="Why does this match or miss?"
+        aria-label="Feedback"
         class="sift-input"
       />
-      <button type="button" disabled={saving} onclick={saveNote} class="sift-btn-primary">
+      <button type="button" disabled={saving} onclick={saveFeedbackNote} class="sift-btn-primary">
         Save
       </button>
-      <button type="button" onclick={() => (noteOpen = false)} class="linkish">Cancel</button>
+      <button type="button" onclick={() => (feedbackOpen = false)} class="linkish">Close</button>
     </div>
   {/if}
 </article>

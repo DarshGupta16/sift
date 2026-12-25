@@ -3,6 +3,8 @@ import {
   ARTICLE_STATUSES,
   AUDIT_RUN_MODES,
   AUDIT_RUN_STATUSES,
+  COLLECTION_COLORS,
+  COLLECTION_ICONS,
   COLLECTIONS,
   COMPILE_MODES,
   FEED_MODES,
@@ -94,10 +96,23 @@ function buildCollectionDefs(sessionCollectionId: string): CollectionDef[] {
         { name: "pinned", type: "bool" },
         { name: "feedback", type: "select", values: FEEDBACK_VALUES, maxSelect: 1 },
         { name: "user_note", type: "text" },
+        { name: "saved_note", type: "text", max: 10000 },
         { name: "feedback_audited", type: "bool" },
         { name: "field_updated_at", type: "json" },
       ],
       indexes: ["CREATE UNIQUE INDEX idx_posts_source_external ON posts (source, external_id)"],
+    },
+    {
+      name: COLLECTIONS.collections,
+      fields: [
+        { name: "name", type: "text", required: true },
+        { name: "description", type: "text", max: 1000 },
+        { name: "color", type: "select", values: COLLECTION_COLORS, maxSelect: 1 },
+        { name: "icon", type: "select", values: COLLECTION_ICONS, maxSelect: 1 },
+        { name: "field_updated_at", type: "json" },
+        { name: "created", type: "autodate", onCreate: true, onUpdate: false },
+        { name: "updated", type: "autodate", onCreate: true, onUpdate: true },
+      ],
     },
     {
       name: COLLECTIONS.seenItems,
@@ -333,14 +348,46 @@ async function upsertCollection(pb: PocketBase, def: CollectionDef): Promise<str
 }
 
 /**
- * Idempotently creates/verifies all 10 PocketBase collections with superuser-only (`null`) API rules.
+ * Idempotently creates/verifies all 12 PocketBase collections with superuser-only (`null`) API rules.
  * Caller must already be authenticated as `_superusers`.
  */
 export async function ensurePocketBaseSchema(pb: PocketBase): Promise<void> {
   const sessionDef = buildCollectionDefs("")[0];
   const sessionCollectionId = await upsertCollection(pb, sessionDef);
   const allDefs = buildCollectionDefs(sessionCollectionId);
+  const collectionIds = new Map<string, string>();
   for (const def of allDefs.slice(1)) {
-    await upsertCollection(pb, def);
+    const id = await upsertCollection(pb, def);
+    collectionIds.set(def.name, id);
+  }
+  const postsId = collectionIds.get(COLLECTIONS.posts);
+  const collectionsId = collectionIds.get(COLLECTIONS.collections);
+  if (postsId && collectionsId) {
+    await upsertCollection(pb, {
+      name: COLLECTIONS.collectionItems,
+      fields: [
+        {
+          name: "collection_id",
+          type: "relation",
+          collectionId: collectionsId,
+          cascadeDelete: true,
+          maxSelect: 1,
+          required: true,
+        },
+        {
+          name: "post_id",
+          type: "relation",
+          collectionId: postsId,
+          cascadeDelete: true,
+          maxSelect: 1,
+          required: true,
+        },
+        { name: "added_at", type: "date", required: true },
+      ],
+      indexes: [
+        "CREATE UNIQUE INDEX idx_collection_items_unique ON collection_items (collection_id, post_id)",
+        "CREATE INDEX idx_collection_items_post ON collection_items (post_id)",
+      ],
+    });
   }
 }

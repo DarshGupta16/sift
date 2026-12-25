@@ -3,6 +3,9 @@ import { createDefaultSettings } from "./defaults";
 import type {
   AuditRunRecord,
   BriefRecord,
+  CollectionItemRecord,
+  CollectionRecord,
+  CollectionWithCount,
   ParserMappingRecord,
   PostListFilter,
   PostRecord,
@@ -25,6 +28,7 @@ function mergeExistingPostForUpsert(
     pinned: existing.pinned,
     feedback: existing.feedback,
     user_note: existing.user_note,
+    saved_note: existing.saved_note ?? null,
     feedback_audited: existing.feedback_audited,
     harvested_at: existing.harvested_at,
   };
@@ -54,6 +58,8 @@ export class MemoryRepository implements SiftRepository {
   private idSeq = 1;
   private settings: SettingsRecord;
   private posts = new Map<string, PostRecord>();
+  private collections = new Map<string, CollectionRecord>();
+  private collectionItems = new Map<string, CollectionItemRecord>();
   private seenItems = new Map<string, SeenItemRecord>();
   private watchlistRules = new Map<string, WatchlistRuleRecord>();
   private tasteProfiles: TasteProfileRecord[] = [];
@@ -504,9 +510,13 @@ export class MemoryRepository implements SiftRepository {
     const postCutoffIso = new Date(nowMs - safePostTtlDays * 86_400_000).toISOString();
     const seenCutoffIso = new Date(nowMs - safeSeenTtlDays * 86_400_000).toISOString();
 
+    const savedPostIds = new Set(
+      [...this.collectionItems.values()].map((item) => item.post_id),
+    );
     let postsDeleted = 0;
     for (const [id, post] of [...this.posts.entries()]) {
       if (post.pinned) continue;
+      if (savedPostIds.has(id)) continue;
       if (post.harvested_at >= postCutoffIso) continue;
       const hasActionableFeedback = post.feedback === "down" || Boolean(post.user_note?.trim());
       if (hasActionableFeedback && !post.feedback_audited) {
@@ -528,5 +538,121 @@ export class MemoryRepository implements SiftRepository {
       posts_deleted: postsDeleted,
       seen_items_deleted: seenItemsDeleted,
     };
+  }
+
+  async listCollections(): Promise<CollectionWithCount[]> {
+    const counts = new Map<string, number>();
+    for (const item of this.collectionItems.values()) {
+      counts.set(item.collection_id, (counts.get(item.collection_id) ?? 0) + 1);
+    }
+    return [...this.collections.values()]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((col) => ({ ...structuredClone(col), item_count: counts.get(col.id) ?? 0 }));
+  }
+
+  async getCollection(id: string): Promise<CollectionWithCount | null> {
+    const col = this.collections.get(id);
+    if (!col) return null;
+    let itemCount = 0;
+    for (const item of this.collectionItems.values()) {
+      if (item.collection_id === id) itemCount += 1;
+    }
+    return { ...structuredClone(col), item_count: itemCount };
+  }
+
+  async createCollection(
+    input: Pick<CollectionRecord, "name" | "description" | "color" | "icon">,
+  ): Promise<CollectionRecord> {
+    const now = new Date().toISOString();
+    const id = this.nextId("col");
+    const created: CollectionRecord = {
+      id,
+      name: input.name.trim(),
+      description: (input.description ?? "").trim(),
+      color: input.color,
+      icon: input.icon,
+      created: now,
+      updated: now,
+    };
+    this.collections.set(id, created);
+    return structuredClone(created);
+  }
+
+  async updateCollection(
+    id: string,
+    patch: Partial<
+      Pick<CollectionRecord, "name" | "description" | "color" | "icon" | "field_updated_at">
+    >,
+  ): Promise<CollectionRecord> {
+    const existing = this.collections.get(id);
+    if (!existing) throw new Error(`Collection not found: ${id}`);
+    const updated: CollectionRecord = {
+      ...existing,
+      ...structuredClone(patch),
+      name: typeof patch.name === "string" ? patch.name.trim() : existing.name,
+      description:
+        typeof patch.description === "string" ? patch.description.trim() : existing.description,
+      id,
+      updated: new Date().toISOString(),
+    };
+    this.collections.set(id, updated);
+    return structuredClone(updated);
+  }
+
+  async deleteCollection(id: string): Promise<void> {
+    this.collections.delete(id);
+    for (const [key, item] of [...this.collectionItems.entries()]) {
+      if (item.collection_id === id) {
+        this.collectionItems.delete(key);
+      }
+    }
+  }
+
+  async listCollectionPosts(collectionId: string): Promise<PostRecord[]> {
+    const items = [...this.collectionItems.values()]
+      .filter((item) => item.collection_id === collectionId)
+      .sort((a, b) => b.added_at.localeCompare(a.added_at));
+    const posts: PostRecord[] = [];
+    for (const item of items) {
+      const post = this.posts.get(item.post_id);
+      if (post) posts.push(structuredClone(post));
+    }
+    return posts;
+  }
+
+  async getPostCollectionMap(postIds?: string[]): Promise<Record<string, string[]>> {
+    if (postIds && postIds.length === 0) return {};
+    const allowed = postIds ? new Set(postIds) : null;
+    const map: Record<string, string[]> = {};
+    for (const item of this.collectionItems.values()) {
+      if (allowed && !allowed.has(item.post_id)) continue;
+      if (!map[item.post_id]) map[item.post_id] = [];
+      map[item.post_id].push(item.collection_id);
+    }
+    return map;
+  }
+
+  async addPostToCollection(collectionId: string, postId: string): Promise<CollectionItemRecord> {
+    const key = `${collectionId}:${postId}`;
+    const existing = this.collectionItems.get(key);
+    if (existing) return structuredClone(existing);
+    if (!this.collections.has(collectionId)) {
+      throw new Error(`Collection not found: ${collectionId}`);
+    }
+    if (!this.posts.has(postId)) {
+      throw new Error(`Post not found: ${postId}`);
+    }
+    const created: CollectionItemRecord = {
+      id: this.nextId("colitem"),
+      collection_id: collectionId,
+      post_id: postId,
+      added_at: new Date().toISOString(),
+    };
+    this.collectionItems.set(key, created);
+    return structuredClone(created);
+  }
+
+  async removePostFromCollection(collectionId: string, postId: string): Promise<void> {
+    this.collectionItems.delete(`${collectionId}:${postId}`);
   }
 }

@@ -1,5 +1,7 @@
 export const COLLECTIONS = {
   posts: "posts",
+  collections: "collections",
+  collectionItems: "collection_items",
   seenItems: "seen_items",
   watchlistRules: "watchlist_rules",
   tasteProfile: "taste_profile",
@@ -10,6 +12,34 @@ export const COLLECTIONS = {
   auditRuns: "audit_runs",
   settings: "settings",
 } as const;
+
+export const COLLECTION_COLORS = [
+  "slate",
+  "blue",
+  "emerald",
+  "amber",
+  "rose",
+  "violet",
+  "cyan",
+  "orange",
+] as const;
+export type CollectionColor = (typeof COLLECTION_COLORS)[number];
+
+export const COLLECTION_ICONS = [
+  "bookmark",
+  "folder",
+  "star",
+  "sparkles",
+  "book",
+  "code",
+  "bulb",
+  "flame",
+  "heart",
+  "tag",
+  "archive",
+  "compass",
+] as const;
+export type CollectionIconName = (typeof COLLECTION_ICONS)[number];
 
 export type CollectionName = (typeof COLLECTIONS)[keyof typeof COLLECTIONS];
 

@@ -49,6 +49,8 @@ let generation = 0;
 const WATCHED_COLLECTIONS = [
   COLLECTIONS.sessions,
   COLLECTIONS.posts,
+  COLLECTIONS.collections,
+  COLLECTIONS.collectionItems,
   COLLECTIONS.briefs,
   COLLECTIONS.tasteProfile,
   COLLECTIONS.watchlistRules,

@@ -2,6 +2,8 @@ import type {
   ArticleStatus,
   AuditRunMode,
   AuditRunStatus,
+  CollectionColor,
+  CollectionIconName,
   CompileMode,
   FeedbackValue,
   FeedMode,
@@ -122,7 +124,28 @@ export interface PostRecord extends BaseRecord {
   pinned: boolean;
   feedback: FeedbackValue;
   user_note: string | null;
+  saved_note?: string | null;
   feedback_audited: boolean;
+}
+
+export interface CollectionRecord extends BaseRecord {
+  field_updated_at?: Record<string, string>;
+  name: string;
+  description: string;
+  color: CollectionColor;
+  icon: CollectionIconName;
+  created: string;
+  updated: string;
+}
+
+export interface CollectionWithCount extends CollectionRecord {
+  item_count: number;
+}
+
+export interface CollectionItemRecord extends BaseRecord {
+  collection_id: string;
+  post_id: string;
+  added_at: string;
 }
 
 export interface SeenItemRecord extends BaseRecord {
@@ -450,4 +473,20 @@ export interface SiftRepository {
 
   // Retention (Invariant #7)
   pruneExpiredData(nowIso: string, postTtlDays: number, seenTtlDays: number): Promise<PruneResult>;
+
+  // Collections (many-to-many saved tweet buckets)
+  listCollections(): Promise<CollectionWithCount[]>;
+  getCollection(id: string): Promise<CollectionWithCount | null>;
+  createCollection(
+    input: Pick<CollectionRecord, "name" | "description" | "color" | "icon">,
+  ): Promise<CollectionRecord>;
+  updateCollection(
+    id: string,
+    patch: Partial<Pick<CollectionRecord, "name" | "description" | "color" | "icon" | "field_updated_at">>,
+  ): Promise<CollectionRecord>;
+  deleteCollection(id: string): Promise<void>;
+  listCollectionPosts(collectionId: string): Promise<PostRecord[]>;
+  getPostCollectionMap(postIds?: string[]): Promise<Record<string, string[]>>;
+  addPostToCollection(collectionId: string, postId: string): Promise<CollectionItemRecord>;
+  removePostFromCollection(collectionId: string, postId: string): Promise<void>;
 }

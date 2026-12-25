@@ -8,6 +8,7 @@ import type { RequestHandler } from "./$types";
 const patchPostSchema = z.object({
   feedback: z.enum(FEEDBACK_VALUES).optional(),
   user_note: z.string().max(1000).nullable().optional(),
+  saved_note: z.string().max(10000).nullable().optional(),
   pinned: z.boolean().optional(),
   client_updated_at: z.string().datetime().optional(),
 });

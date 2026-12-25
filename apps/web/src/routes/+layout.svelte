@@ -1,17 +1,54 @@
 <script lang="ts">
 import "../app.css";
 import { onMount } from "svelte";
-import { invalidateAll } from "$app/navigation";
+import { invalidateAll, preloadCode, preloadData } from "$app/navigation";
 import { page } from "$app/state";
 import AuthBanner from "$lib/components/AuthBanner.svelte";
 import DriftBanner from "$lib/components/DriftBanner.svelte";
 import Nav from "$lib/components/Nav.svelte";
 import ToastHost from "$lib/components/ToastHost.svelte";
+import { collectionsStore } from "$lib/stores/collections.svelte";
 import { liveStore } from "$lib/stores/live.svelte";
 import { networkStore, sendSwInvalidate } from "$lib/stores/network.svelte";
 import { outboxStore } from "$lib/offline/outbox.svelte";
 
 let { data, children } = $props();
+
+$effect(() => {
+  collectionsStore.hydrate(data.collections ?? [], data.postCollectionMap ?? {});
+});
+
+let hasPrefetched = false;
+
+function scheduleHomepagePrefetch() {
+  if (hasPrefetched || !navigator.onLine || page.url.pathname !== "/") return;
+  hasPrefetched = true;
+  const routes = [
+    "/feed",
+    "/collections",
+    "/watchlist",
+    "/audits",
+    "/analytics",
+    "/settings",
+    ...(data.collections ?? []).slice(0, 12).map((col) => `/collections/${col.id}`),
+  ];
+  const run = async () => {
+    for (const route of routes) {
+      if (!navigator.onLine) break;
+      try {
+        await preloadCode(route);
+        await preloadData(route);
+      } catch {
+        // Best-effort warmup; ignore transient failures.
+      }
+    }
+  };
+  if (typeof window.requestIdleCallback === "function") {
+    window.requestIdleCallback(() => void run(), { timeout: 2000 });
+  } else {
+    setTimeout(() => void run(), 1200);
+  }
+}
 
 onMount(() => {
   const cleanupNetwork = networkStore.init();
@@ -19,6 +56,7 @@ onMount(() => {
   const online = () => void outboxStore.flush(() => invalidateAll());
   window.addEventListener("online", online);
   const disconnect = liveStore.connect();
+  scheduleHomepagePrefetch();
   return () => {
     if (invalidateTimer) {
       clearTimeout(invalidateTimer);
@@ -53,7 +91,20 @@ function shouldInvalidateForEvent(collection: string, pathname: string): boolean
     return collection === "sessions" || collection === "watchlist_rules" || collection === "posts";
   }
   if (pathname.startsWith("/feed")) {
-    return collection === "sessions" || collection === "posts";
+    return (
+      collection === "sessions" ||
+      collection === "posts" ||
+      collection === "collections" ||
+      collection === "collection_items"
+    );
+  }
+  if (pathname.startsWith("/collections")) {
+    return (
+      collection === "sessions" ||
+      collection === "posts" ||
+      collection === "collections" ||
+      collection === "collection_items"
+    );
   }
   if (pathname.startsWith("/browser")) {
     return collection === "sessions";

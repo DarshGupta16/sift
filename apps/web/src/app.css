@@ -1524,6 +1524,7 @@ body.drawer-open {
 .post-card {
   padding: 18px 20px 14px;
   border-radius: 3px;
+  overflow: visible;
   --card-clamp: 6;
   transition:
     border-color 140ms ease,

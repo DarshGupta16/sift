@@ -1,4 +1,5 @@
 <script lang="ts">
+import { untrack } from "svelte";
 import type { FeedMode, KinematicsConfig, ModelPricingMap, ScheduleWindow } from "@sift/core";
 import WindowEditor from "$lib/components/WindowEditor.svelte";
 import { outboxStore } from "$lib/offline/outbox.svelte";
@@ -50,9 +51,73 @@ let settingsError = $state("");
 let savingSettings = $state(false);
 let initialized = false;
 let appliedOfflineOverlay = false;
+let lastServerSnapshot: string | null = null;
+let lastHydratedFormSnapshot: string | null = null;
 
-function hydrateForm(patch: Partial<GeneralSettingsData> | null) {
-  const values = { ...settings, ...(patch ?? {}) };
+function serializeSettingsData(values: GeneralSettingsData): string {
+  const k = values.kinematics_config;
+  const pricingEntries = Object.keys(values.model_pricing)
+    .sort()
+    .map((model) => [
+      model,
+      values.model_pricing[model].input_per_1m_usd,
+      values.model_pricing[model].output_per_1m_usd,
+    ]);
+  return JSON.stringify({
+    schedule_windows: values.schedule_windows,
+    timezone: values.timezone,
+    feed_mode: values.feed_mode,
+    session_post_cap: values.session_post_cap,
+    session_timeout_min: values.session_timeout_min,
+    post_ttl_days: values.post_ttl_days,
+    seen_ttl_days: values.seen_ttl_days,
+    kinematics_config: [
+      k.base_wpm,
+      k.wpm_jitter_ratio,
+      k.low_align_dwell_min_ms,
+      k.low_align_dwell_max_ms,
+      k.promoted_watchlist_max_dwell_ms,
+      k.micro_scroll_step_min_px,
+      k.micro_scroll_step_max_px,
+      k.micro_scroll_pause_min_ms,
+      k.micro_scroll_pause_max_ms,
+    ],
+    model_pricing: pricingEntries,
+  });
+}
+
+function serializeCurrentForm(): string {
+  const k = kinematics;
+  return JSON.stringify({
+    windows,
+    timezone,
+    feedMode,
+    sessionPostCap,
+    sessionTimeoutMin,
+    postTtlDays,
+    seenTtlDays,
+    kinematics: k
+      ? [
+          k.base_wpm,
+          k.wpm_jitter_ratio,
+          k.low_align_dwell_min_ms,
+          k.low_align_dwell_max_ms,
+          k.promoted_watchlist_max_dwell_ms,
+          k.micro_scroll_step_min_px,
+          k.micro_scroll_step_max_px,
+          k.micro_scroll_pause_min_ms,
+          k.micro_scroll_pause_max_ms,
+        ]
+      : null,
+    pricingRows: pricingRows.map((row) => [row.model, row.input ?? null, row.output ?? null]),
+  });
+}
+
+function hydrateForm(
+  patch: Partial<GeneralSettingsData> | null,
+  base: GeneralSettingsData = settings,
+) {
+  const values = { ...base, ...(patch ?? {}) };
   windows = values.schedule_windows;
   timezone = values.timezone;
   feedMode = values.feed_mode;
@@ -67,23 +132,45 @@ function hydrateForm(patch: Partial<GeneralSettingsData> | null) {
     input: price.input_per_1m_usd,
     output: price.output_per_1m_usd,
   }));
+  lastHydratedFormSnapshot = serializeCurrentForm();
 }
 
 $effect(() => {
-  if (!initialized) {
-    initialized = true;
-    hydrateForm(outboxStore.settingsPatch as Partial<GeneralSettingsData> | null);
-    if (outboxStore.ready) {
+  // @arch-flow-step Tracks server settings and offline overlay without reacting to keystrokes in the form.
+  const serverSnapshot = serializeSettingsData(settings);
+  const offlineReady = outboxStore.ready;
+  const offlinePatch = outboxStore.settingsPatch as Partial<GeneralSettingsData> | null;
+
+  untrack(() => {
+    if (!initialized) {
+      initialized = true;
+      lastServerSnapshot = serverSnapshot;
+      hydrateForm(offlinePatch);
+      if (offlineReady) {
+        appliedOfflineOverlay = true;
+      }
+      return;
+    }
+
+    const isDirty = serializeCurrentForm() !== lastHydratedFormSnapshot;
+    const serverChanged = serverSnapshot !== lastServerSnapshot;
+    if (serverChanged) {
+      lastServerSnapshot = serverSnapshot;
+    }
+
+    if (!appliedOfflineOverlay && offlineReady) {
       appliedOfflineOverlay = true;
+      if ((offlinePatch || serverChanged) && !isDirty) {
+        hydrateForm(offlinePatch);
+      }
+      return;
     }
-    return;
-  }
-  if (!appliedOfflineOverlay && outboxStore.ready) {
-    appliedOfflineOverlay = true;
-    if (outboxStore.settingsPatch) {
-      hydrateForm(outboxStore.settingsPatch as Partial<GeneralSettingsData>);
+
+    // @arch-flow-step Re-hydrates clean forms when refreshed server settings arrive after mount.
+    if (serverChanged && !isDirty) {
+      hydrateForm(offlinePatch);
     }
-  }
+  });
 });
 
 /**
@@ -150,6 +237,14 @@ async function saveGeneralSettings() {
       settingsMsg = "Saved offline — will sync when back online.";
       return;
     }
+    // @arch-flow-step Syncs the form baseline with the authoritative server response after save.
+    const saved = result.data as GeneralSettingsData | null;
+    if (saved?.kinematics_config && saved?.model_pricing && saved?.schedule_windows) {
+      lastServerSnapshot = serializeSettingsData(saved);
+      hydrateForm(outboxStore.settingsPatch as Partial<GeneralSettingsData> | null, saved);
+    } else {
+      lastHydratedFormSnapshot = serializeCurrentForm();
+    }
     settingsMsg = "Settings updated.";
     await onSaved();
   } catch (err) {
@@ -161,6 +256,7 @@ async function saveGeneralSettings() {
 
 async function resetKinematicsField(field: keyof KinematicsConfig, value: number) {
   if (!kinematics) return;
+  const wasClean = serializeCurrentForm() === lastHydratedFormSnapshot;
   const previousValue = kinematics[field];
   kinematics[field] = value;
   savingSettings = true;
@@ -175,6 +271,14 @@ async function resetKinematicsField(field: keyof KinematicsConfig, value: number
       return;
     }
     if (result.queued) { settingsMsg = "Saved offline — will sync when back online."; return; }
+    // @arch-flow-step Re-syncs kinematics from the authoritative server response without wiping unrelated unsaved edits.
+    const saved = result.data as Partial<GeneralSettingsData> | null;
+    if (saved?.kinematics_config) {
+      kinematics = { ...saved.kinematics_config };
+      if (wasClean) {
+        lastHydratedFormSnapshot = serializeCurrentForm();
+      }
+    }
     settingsMsg = "Setting reset and saved.";
     await onSaved();
   } catch (err) {

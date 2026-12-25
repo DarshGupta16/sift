@@ -12,7 +12,16 @@ const FONT_CACHE = "sift-fonts-v1";
 const ASSETS = [...build, ...files];
 const SWR_ROUTES = new Set(["/", "/feed", "/watchlist", "/collections", "/analytics", "/settings", "/audits"]);
 const NEVER = ["/api/events", "/api/novnc/ws", "/api/health", "/api/sessions/", "/api/browser/", "/browser", "/onboarding"];
-const OFFLINE = `<!doctype html><html><meta name="viewport" content="width=device-width"><meta name="theme-color" content="#f6f3ec"><style>body{margin:0;background:#f6f3ec;color:#1a1916;font:16px system-ui}main{max-width:38rem;margin:15vh auto;padding:2rem}h1{font:40px Georgia}a{color:#8c2d19;margin-right:1rem}</style><main><h1>You're offline.</h1><p>This page isn't available in your offline cache yet.</p><a href="/">Edition</a><a href="/feed">Feed</a><a href="/collections">Collections</a></main></html>`;
+const fallbackHtml = (title: string, message: string) =>
+  `<!doctype html><html><meta name="viewport" content="width=device-width"><meta name="theme-color" content="#f6f3ec"><style>body{margin:0;background:#f6f3ec;color:#1a1916;font:16px system-ui}main{max-width:38rem;margin:15vh auto;padding:2rem}h1{font:40px Georgia}a{color:#8c2d19;margin-right:1rem}</style><main><h1>${title}</h1><p>${message}</p><a href="/">Edition</a><a href="/feed">Feed</a><a href="/collections">Collections</a></main></html>`;
+const fallbackResponse = () => {
+  // @arch-flow-step Distinguishes browser offline state from an unreachable local server.
+  const isOffline = typeof self.navigator !== "undefined" && self.navigator.onLine === false;
+  const html = isOffline
+    ? fallbackHtml("You're offline.", "This page isn't available in your offline cache yet.")
+    : fallbackHtml("Server unreachable.", "You're online, but Sift at this address isn't responding right now. Confirm the app container or dev server is running.");
+  return new Response(html, { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } });
+};
 const isSwrRoute = (path: string) => {
   // @arch-flow-step Normalizes SvelteKit data URLs to the owning route before allowlisting.
   const normalized = path.replace(/\/__data\.json$/, "").replace(/\/$/, "") || "/";
@@ -79,7 +88,7 @@ self.addEventListener("fetch", (event: FetchEvent) => {
     return;
   }
   if (NEVER.some((path) => url.pathname === path || url.pathname.startsWith(path))) {
-    if (url.pathname === "/browser" || url.pathname.startsWith("/onboarding")) event.respondWith(fetch(request).catch(() => new Response(OFFLINE, { headers: { "Content-Type": "text/html; charset=utf-8" } })));
+    if (url.pathname === "/browser" || url.pathname.startsWith("/onboarding")) event.respondWith(fetch(request).catch(() => fallbackResponse()));
     return;
   }
   if (url.origin === self.location.origin && (ASSETS.includes(url.pathname) || url.pathname.startsWith("/_app/immutable/"))) {
@@ -99,7 +108,7 @@ self.addEventListener("fetch", (event: FetchEvent) => {
       const cached = await cache.match(request);
       const update = fetch(request).then(async (response) => { if (response.ok) await cache.put(request, response.clone()); return response; });
       if (cached) { event.waitUntil(update.then(() => undefined).catch(() => undefined)); return cached; }
-      try { return await update; } catch { if (request.mode === "navigate") return new Response(OFFLINE, { headers: { "Content-Type": "text/html; charset=utf-8" } }); throw new Error("Network unavailable"); }
+      try { return await update; } catch { if (request.mode === "navigate") return fallbackResponse(); throw new Error("Network unavailable"); }
     }));
   }
 });

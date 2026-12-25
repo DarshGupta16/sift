@@ -152,9 +152,11 @@ function onTrackPointerDown(event: PointerEvent) {
 }
 
 onDestroy(() => {
-  window.removeEventListener("pointermove", onPointerMove);
-  window.removeEventListener("pointerup", finishDrag);
-  window.removeEventListener("pointercancel", finishDrag);
+  if (typeof window !== "undefined") {
+    window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerup", finishDrag);
+    window.removeEventListener("pointercancel", finishDrag);
+  }
   if (clickTimer !== null) {
     clearTimeout(clickTimer);
     clickTimer = null;

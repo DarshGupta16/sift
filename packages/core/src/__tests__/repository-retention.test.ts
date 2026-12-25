@@ -106,6 +106,39 @@ describe("MemoryRepository invariants", () => {
     expect(posts.map((post) => post.external_id)).toEqual(["before"]);
   });
 
+  test("searchPosts finds older posts across content and author fields without the feed limit", async () => {
+    const repo = new MemoryRepository();
+    for (let index = 0; index < 205; index += 1) {
+      await repo.upsertPost(
+        makePost({
+          external_id: `post_${index}`,
+          text: `Ordinary post ${index}`,
+          harvested_at: new Date(Date.UTC(2026, 10, 1, 0, index)).toISOString(),
+        }),
+      );
+    }
+    const olderMatch = await repo.upsertPost(
+      makePost({
+        external_id: "older_match",
+        text: "A long note about ocean currents",
+        author_name: "Researcher",
+        harvested_at: "2026-10-01T00:00:00.000Z",
+      }),
+    );
+    const authorMatch = await repo.upsertPost(
+      makePost({
+        external_id: "author_match",
+        text: "Unrelated post text",
+        author_name: "Oceanographer",
+        harvested_at: "2026-10-02T00:00:00.000Z",
+      }),
+    );
+
+    const matches = await repo.searchPosts("OCEAN");
+    expect(matches.map((post) => post.id)).toEqual([authorMatch.id, olderMatch.id]);
+    expect(await repo.searchPosts("   ")).toEqual([]);
+  });
+
   test("enforces single-browser lock on running sessions", async () => {
     const repo = new MemoryRepository();
     await repo.createSession({

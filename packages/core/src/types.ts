@@ -387,6 +387,7 @@ export interface SiftRepository {
   getPostByExternalId(source: PostSource, externalId: string): Promise<PostRecord | null>;
   updatePost(id: string, patch: Partial<Omit<PostRecord, "id">>): Promise<PostRecord>;
   listPosts(filter?: PostListFilter): Promise<PostRecord[]>;
+  searchPosts(query: string): Promise<PostRecord[]>;
   listUnauditedFeedbackPosts(): Promise<PostRecord[]>;
   markPostsFeedbackAudited(ids: string[]): Promise<void>;
   deletePost(id: string): Promise<void>;

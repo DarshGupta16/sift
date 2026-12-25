@@ -153,6 +153,34 @@ export class MemoryRepository implements SiftRepository {
     return rows.slice(0, filter.limit ?? 200).map((r) => structuredClone(r));
   }
 
+  /**
+   * @arch-archetype repository
+   * @arch-rule Match query text case-insensitively against the same human-readable post fields as PocketBaseRepository.
+   * @arch-summary Returns all matching in-memory posts, newest harvested first.
+   * @arch-assumes The memory repository mirrors the production search contract for offline tests.
+   */
+  async searchPosts(query: string): Promise<PostRecord[]> {
+    // @arch-flow-step Normalizes the query and short-circuits empty searches.
+    const normalizedQuery = query.trim().toLocaleLowerCase();
+    if (!normalizedQuery) return [];
+
+    // @arch-flow-step Matches across post content, quoted/article text, author identity, notes, and source URLs.
+    return [...this.posts.values()]
+      .filter((post) =>
+        [
+          post.text,
+          post.quoted_text,
+          post.article_text,
+          post.author_name,
+          post.author_handle,
+          post.user_note,
+          post.url,
+        ].some((value) => value?.toLocaleLowerCase().includes(normalizedQuery)),
+      )
+      .sort((a, b) => b.harvested_at.localeCompare(a.harvested_at))
+      .map((post) => structuredClone(post));
+  }
+
   async listUnauditedFeedbackPosts(): Promise<PostRecord[]> {
     return [...this.posts.values()]
       .filter((p) => !p.feedback_audited && (p.feedback === "down" || Boolean(p.user_note?.trim())))

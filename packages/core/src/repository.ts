@@ -81,7 +81,7 @@ function mergeExistingPostForUpsert(
 
 /**
  * @arch-archetype repository
- * @arch-summary Implements SiftRepository over PocketBase SDK as the sole seam for PocketBase filter strings and collection reads/writes. Enforces single-writer serialization, composite deduplication, and TTL pruning invariants.
+ * @arch-summary Implements SiftRepository over PocketBase SDK as the sole seam for PocketBase filter strings and collection reads/writes, including corpus-wide post search. Enforces single-writer serialization, composite deduplication, and TTL pruning invariants.
  * @arch-assumes PocketBase client authenticated as _superusers and schema verified via ensurePocketBaseSchema.
  */
 export class PocketBaseRepository implements SiftRepository {
@@ -196,6 +196,38 @@ export class PocketBaseRepository implements SiftRepository {
       sort: "-harvested_at",
     });
     return result.items;
+  }
+
+  /**
+   * @arch-archetype repository
+   * @arch-rule Search is case-insensitive substring matching over post text, article text, quotes, authors, notes, and source URLs.
+   * @arch-summary Returns every retained post matching a free-text query, newest harvested first.
+   * @arch-assumes PocketBase's `~` filter operator performs case-insensitive substring matching.
+   */
+  async searchPosts(query: string): Promise<PostRecord[]> {
+    // @arch-flow-step Normalizes user-entered free text and avoids an unbounded empty-query scan.
+    const normalizedQuery = query.trim();
+    if (!normalizedQuery) return [];
+
+    // @arch-flow-step Builds a safely quoted OR expression across the human-readable post fields.
+    const searchableFields = [
+      "text",
+      "quoted_text",
+      "article_text",
+      "author_name",
+      "author_handle",
+      "user_note",
+      "url",
+    ];
+    const searchFilter = searchableFields
+      .map((field) => `${field} ~ "${escapeFilterValue(normalizedQuery)}"`)
+      .join(" || ");
+
+    // @arch-flow-step [AWAIT] Fetches all matching pages so older records aren't hidden by the feed's 200-post window.
+    return this.pb.collection(COLLECTIONS.posts).getFullList<PostRecord>({
+      filter: `(${searchFilter})`,
+      sort: "-harvested_at",
+    });
   }
 
   async listUnauditedFeedbackPosts(): Promise<PostRecord[]> {

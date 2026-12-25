@@ -1,5 +1,5 @@
 <script lang="ts">
-import { invalidateAll } from "$app/navigation";
+import { goto, invalidateAll } from "$app/navigation";
 import PostCard from "$lib/components/PostCard.svelte";
 
 let { data } = $props();
@@ -8,6 +8,7 @@ let thresholdPct = $state(75);
 let limit = $state(25);
 let pinnedOnly = $state(false);
 let sort = $state<"relevance" | "newest">("relevance");
+let searchQuery = $state("");
 let initialized = false;
 
 $effect(() => {
@@ -15,6 +16,10 @@ $effect(() => {
   initialized = true;
   thresholdPct = Math.round(data.defaultThreshold * 100);
   limit = data.defaultLimit;
+});
+
+$effect(() => {
+  searchQuery = data.searchQuery;
 });
 
 function postTimestamp(iso: string | null | undefined): number {
@@ -34,6 +39,18 @@ function resetFilters() {
   limit = data.defaultLimit;
   pinnedOnly = false;
   sort = "relevance";
+  clearSearch();
+}
+
+function clearSearch() {
+  searchQuery = "";
+  if (data.searchQuery) void goto("/feed");
+}
+
+function submitSearch(event: SubmitEvent) {
+  event.preventDefault();
+  const query = searchQuery.trim().slice(0, 200);
+  void goto(query ? `/feed?q=${encodeURIComponent(query)}` : "/feed");
 }
 
 let pinnedCount = $derived(data.posts.filter((post) => post.pinned).length);
@@ -51,11 +68,14 @@ let harvestStats = $derived([
   { label: "Pinned for later", value: pinnedCount },
 ]);
 
-let filteredPosts = $derived.by(() => {
+let matchingPosts = $derived.by(() => {
   const threshold = thresholdPct / 100;
-  const matched = data.posts.filter((post) =>
-    pinnedOnly ? post.pinned : post.relevance >= threshold || post.pinned,
-  );
+  const posts = data.searchResults ?? data.posts;
+  const matched = posts.filter((post) => {
+    if (pinnedOnly) return post.pinned;
+    if (data.searchQuery) return true;
+    return post.relevance >= threshold || post.pinned;
+  });
 
   if (sort === "newest") {
     matched.sort((a, b) => postTimestamp(b.posted_at) - postTimestamp(a.posted_at));
@@ -63,8 +83,10 @@ let filteredPosts = $derived.by(() => {
     matched.sort((a, b) => b.relevance - a.relevance);
   }
 
-  return matched.slice(0, limit);
+  return matched;
 });
+
+let filteredPosts = $derived(matchingPosts.slice(0, limit));
 </script>
 
 <div class="layout layout-a mx-auto max-w-6xl px-5 py-8 sm:px-8 sm:py-10">
@@ -88,25 +110,57 @@ let filteredPosts = $derived.by(() => {
         <div class="head-left">
           <h2 id="stream-title">Latest Reading</h2>
           <span class="section-sub">
-            Ranked by {sort === "newest" ? "recency" : "relevance"}
+            {#if data.searchQuery}
+              All posts · relevance cutoff paused
+            {:else}
+              Ranked by {sort === "newest" ? "recency" : "relevance"}
+            {/if}
           </span>
         </div>
         <span class="feed-count">
-          Showing {filteredPosts.length} of {data.posts.length}
+          Showing {filteredPosts.length} of {matchingPosts.length}
         </span>
       </div>
 
+      <form class="feed-search" role="search" onsubmit={submitSearch}>
+        <label class="sr-only" for="postSearch">Search all posts</label>
+        <input
+          id="postSearch"
+          type="search"
+          name="q"
+          class="sift-input"
+          placeholder="Search posts, authors, notes…"
+          autocomplete="off"
+          maxlength="200"
+          bind:value={searchQuery}
+        />
+        {#if data.searchQuery}
+          <button type="button" class="search-clear" onclick={clearSearch}>Clear</button>
+        {/if}
+        <button type="submit" class="search-submit">Search</button>
+      </form>
+
       {#if filteredPosts.length === 0}
         <div class="sift-surface feed-empty">
-          <p class="eyebrow">No matches</p>
-          <h3>Nothing clears this bar.</h3>
-          <p>
-            No posts match these controls. Ease the relevance threshold, widen the item limit, or
-            switch off pinned-only.
-          </p>
-          <button type="button" onclick={resetFilters} class="btn-secondary">
-            Reset Filters
-          </button>
+          {#if data.searchQuery && data.searchResults?.length === 0}
+            <p class="eyebrow">No search results</p>
+            <h3>Nothing found for “{data.searchQuery}”.</h3>
+            <p>
+              Try another word or phrase. Search checks post text, articles, quotes, authors, and your
+              notes.
+            </p>
+            <button type="button" onclick={resetFilters} class="btn-secondary">Clear search</button>
+          {:else}
+            <p class="eyebrow">No matches</p>
+            <h3>Nothing clears this bar.</h3>
+            <p>
+              No posts match these controls. Ease the relevance threshold, widen the item limit, or
+              switch off pinned-only.
+            </p>
+            <button type="button" onclick={resetFilters} class="btn-secondary">
+              Reset Filters
+            </button>
+          {/if}
         </div>
       {:else}
         <div class="feed-list">
@@ -117,7 +171,7 @@ let filteredPosts = $derived.by(() => {
       {/if}
 
       <footer class="brief-foot">
-        <span>{data.posts.length} posts harvested</span>
+        <span>{data.posts.length} posts in the latest feed</span>
         <span>·</span>
         <span>{pinnedCount} pinned</span>
         <span>·</span>

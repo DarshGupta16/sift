@@ -45,6 +45,8 @@ let subscribed = false;
 let subscribingPromise: Promise<void> | null = null;
 let disconnectHookInstalled = false;
 let generation = 0;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectAttempt = 0;
 
 const WATCHED_COLLECTIONS = [
   COLLECTIONS.sessions,
@@ -68,6 +70,16 @@ function broadcast(msg: SseEventMessage): void {
       console.warn("[sift-events] listener callback failed:", err);
     }
   }
+}
+
+function scheduleReconnect(): void {
+  if (listeners.size === 0 || reconnectTimer !== null) return;
+  const delayMs = Math.min(30_000, 1000 * 2 ** reconnectAttempt);
+  reconnectAttempt += 1;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (listeners.size > 0) void ensureRealtimeSubscribed();
+  }, delayMs);
 }
 
 async function unsubscribeAll(): Promise<void> {
@@ -98,6 +110,7 @@ async function ensureRealtimeSubscribed(): Promise<void> {
         pb.realtime.onDisconnect = (activeSubscriptions) => {
           subscribed = false;
           subscribingPromise = null;
+          scheduleReconnect();
           origOnDisconnect?.(activeSubscriptions);
         };
       }
@@ -126,6 +139,7 @@ async function ensureRealtimeSubscribed(): Promise<void> {
       }
       if (currentGen === generation) {
         subscribed = true;
+        reconnectAttempt = 0;
       }
     } catch (err) {
       console.warn("[sift-events] realtime subscription failed:", err);
@@ -147,6 +161,10 @@ export async function addSseListener(listener: Listener): Promise<() => void> {
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) {
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       void unsubscribeAll();
     }
   };

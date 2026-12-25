@@ -52,18 +52,12 @@ export function startControlServer(params: {
   const { port, repo, browser } = params;
   const coordinator = params.coordinator ?? new SessionCoordinator();
   const controlToken = params.controlToken ?? process.env.WORKER_CONTROL_TOKEN ?? "";
-  let browserBusy = false;
-
   // @arch-flow-step [LOCK] Acquires the session slot, checks persisted running state, and releases the lock on every exit path.
   const launchBackgroundSession = async (
     label: "manual" | "bootstrap",
     errorPrefix: string,
     start: (slot: { controller: AbortController }) => Promise<unknown>,
   ): Promise<Response> => {
-    // @arch-flow-step [LOCK] Rejects session launch while a browser action owns the browser.
-    if (browserBusy) {
-      return json({ ok: false, error: "A browser action is currently running." }, 409);
-    }
     // @arch-flow-step [LOCK] Acquires the coordinator slot synchronously before repository I/O.
     const slot = coordinator.tryAcquire(label);
     if (!slot) {
@@ -111,7 +105,8 @@ export function startControlServer(params: {
             browser_open: browser.isOpen(),
             view_only: isViewOnly(),
             novnc_ready: true,
-            session_running: coordinator.isBusy() || running !== null,
+            session_running:
+              (coordinator.isBusy() && coordinator.getActive()?.kind !== "browser") || running !== null,
             session_paused: coordinator.isPaused(),
             running_session_id: activeSessionId,
           });
@@ -124,24 +119,24 @@ export function startControlServer(params: {
 
         // @arch-flow-step [AWAIT] Opens interactive Chromium login page when coordinator lock sits idle; returns 409 otherwise.
         if (req.method === "POST" && pathname === "/browser/open-login") {
-          if (coordinator.isBusy() || browserBusy) {
+          const slot = coordinator.tryAcquire("browser");
+          if (!slot) {
             return json({ ok: false, error: "A session is currently running." }, 409);
           }
-          browserBusy = true;
           try {
             await browser.openLoginPage();
             return json({ ok: true });
           } finally {
-            browserBusy = false;
+            coordinator.release(slot.controller);
           }
         }
 
         // @arch-flow-step [AWAIT] Verifies X authentication cookies and timeline DOM when coordinator lock sits idle.
         if (req.method === "POST" && pathname === "/browser/verify-auth") {
-          if (coordinator.isBusy() || browserBusy) {
+          const slot = coordinator.tryAcquire("browser");
+          if (!slot) {
             return json({ ok: false, error: "A session is currently running." }, 409);
           }
-          browserBusy = true;
           try {
             const result = await browser.verifyAuthenticated();
             return json({
@@ -150,7 +145,7 @@ export function startControlServer(params: {
               reason: result.reason,
             });
           } finally {
-            browserBusy = false;
+            coordinator.release(slot.controller);
           }
         }
 

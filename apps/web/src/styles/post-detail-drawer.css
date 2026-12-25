@@ -1,0 +1,232 @@
+/* Detail drawer */
+body.drawer-open {
+  overflow: hidden;
+}
+
+.drawer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: rgba(15, 14, 12, 0.48);
+  animation: focus-fade-in 160ms ease;
+}
+
+.drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 71;
+  width: min(500px, 100vw);
+  background: var(--sift-surface);
+  border-left: 1px solid var(--sift-hairline);
+  display: flex;
+  flex-direction: column;
+  animation: focus-slide-in 200ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.18);
+}
+
+@keyframes focus-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes focus-slide-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0.4;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer,
+  .drawer-overlay {
+    animation: none;
+  }
+}
+
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--sift-hairline);
+  flex-shrink: 0;
+}
+
+.drawer-head .eyebrow {
+  margin: 0;
+}
+
+.drawer-close {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--sift-hairline);
+  background: transparent;
+  color: var(--sift-ink);
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.drawer-close:hover {
+  background: var(--sift-tint);
+}
+
+.drawer-body {
+  padding: 20px 22px 32px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.drawer-body .reason {
+  font-size: 14px;
+  margin-top: 0;
+  margin-bottom: 12px;
+}
+
+.drawer-body .badges {
+  margin-top: 8px;
+  margin-bottom: 14px;
+}
+
+.drawer-text {
+  font-size: 15px;
+  line-height: 1.65;
+  white-space: pre-line;
+  margin: 0 0 16px;
+}
+
+.quoted {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border-left: 2px solid var(--sift-hairline);
+  background: var(--sift-tint);
+  border-radius: 0 3px 3px 0;
+}
+
+.quoted .label,
+.article-box .label {
+  display: block;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--sift-muted);
+  margin-bottom: 5px;
+}
+
+.quoted p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--sift-muted);
+  white-space: pre-line;
+}
+
+.article-box {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--sift-hairline);
+  border-radius: 3px;
+  background: var(--sift-tint);
+}
+
+.article-box p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--sift-ink);
+  white-space: pre-line;
+}
+
+.drawer-links {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 12px 0 4px;
+}
+
+.drawer-links a {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--sift-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+.drawer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 18px 0 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--sift-hairline);
+}
+
+.drawer-actions .spacer {
+  flex: 1;
+}
+
+.note-box {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--sift-hairline);
+  display: grid;
+  gap: 8px;
+}
+
+.note-box label {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--sift-muted);
+}
+
+.note-box textarea {
+  width: 100%;
+  min-height: 78px;
+  resize: vertical;
+  background: var(--sift-canvas);
+  border: 1px solid var(--sift-hairline);
+  color: var(--sift-ink);
+  border-radius: 3px;
+  padding: 9px 10px;
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.note-box textarea:focus {
+  outline: none;
+  border-color: var(--sift-accent);
+}
+
+.note-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.note-status {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10.5px;
+  color: var(--sift-green);
+}
+

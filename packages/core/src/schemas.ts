@@ -66,22 +66,28 @@ export const modelPriceSchema = z.object({
 
 export const modelPricingMapSchema = z.record(z.string().min(1), modelPriceSchema);
 
+const mappingPathSchema = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine((p) => p.split(".").length <= 16, "Mapping path exceeds max 16 segments");
+
 export const parserMappingJsonSchema = z.object({
-  entries_path: z.string().min(1),
-  tweet_path: z.string().min(1),
-  id_path: z.string().min(1),
-  text_path: z.string().min(1),
-  note_text_path: z.string().optional(),
-  author_handle_path: z.string().min(1),
-  author_name_path: z.string().optional(),
-  posted_at_path: z.string().optional(),
-  is_promoted_path: z.string().optional(),
-  quoted_text_path: z.string().optional(),
-  quoted_note_text_path: z.string().optional(),
-  self_thread_path: z.string().optional(),
-  external_urls_path: z.string().optional(),
-  conversation_id_path: z.string().optional(),
-  in_reply_to_status_id_path: z.string().optional(),
+  entries_path: mappingPathSchema,
+  tweet_path: mappingPathSchema,
+  id_path: mappingPathSchema,
+  text_path: mappingPathSchema,
+  note_text_path: mappingPathSchema.optional(),
+  author_handle_path: mappingPathSchema,
+  author_name_path: mappingPathSchema.optional(),
+  posted_at_path: mappingPathSchema.optional(),
+  is_promoted_path: mappingPathSchema.optional(),
+  quoted_text_path: mappingPathSchema.optional(),
+  quoted_note_text_path: mappingPathSchema.optional(),
+  self_thread_path: mappingPathSchema.optional(),
+  external_urls_path: mappingPathSchema.optional(),
+  conversation_id_path: mappingPathSchema.optional(),
+  in_reply_to_status_id_path: mappingPathSchema.optional(),
 });
 
 export const watchlistMatchSchema = z.object({

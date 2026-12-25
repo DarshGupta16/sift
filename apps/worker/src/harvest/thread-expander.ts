@@ -64,23 +64,47 @@ export async function collectSelfThread(
     return { text: tweet.text, count: 1 };
   }
 
-  const items = await page.evaluate((authorHandle: string) => {
+  const items = await page.evaluate(({ authorHandle, rootId }: { authorHandle: string; rootId: string }) => {
     const articles = Array.from(document.querySelectorAll('article[data-testid="tweet"]'));
     const chain: string[] = [];
-    for (const article of articles) {
+    const rootPath = `/${authorHandle}/status/${rootId}`;
+    const rootIndex = articles.findIndex((article) =>
+      Array.from(article.querySelectorAll('a[href*="/status/"]')).some((a) => {
+        const href = a.getAttribute("href") ?? "";
+        return href.toLowerCase() === rootPath.toLowerCase();
+      }),
+    );
+    if (rootIndex < 0) return chain;
+    for (let index = rootIndex; index < articles.length; index++) {
+      const article = articles[index];
       const link = article.querySelector('a[href*="/status/"]');
       const href = link?.getAttribute("href") ?? "";
-      const match = href.match(/^\/([^/]+)\/status\//);
+      const match = href.match(/^\/([^/]+)\/status\/([^/?]+)/);
       const handle = match?.[1] ?? "";
-      if (handle.toLowerCase() !== authorHandle.toLowerCase()) {
-        if (chain.length > 0) break;
-        continue;
+      if (index > rootIndex) {
+        const previousCell = articles[index - 1]?.parentElement?.parentElement;
+        const currentCell = article.parentElement?.parentElement;
+        const isDividerHeading = (cell: Element | null | undefined): boolean => {
+          if (!cell) return false;
+          const headingText = Array.from(cell.querySelectorAll('h2, h3, [role="heading"]'))
+            .map((el) => el.textContent?.trim().toLowerCase() ?? "")
+            .join(" ");
+          return /discover more|show probable spam|more replies/.test(headingText);
+        };
+        if (
+          handle.toLowerCase() !== authorHandle.toLowerCase() ||
+          isDividerHeading(previousCell) ||
+          isDividerHeading(currentCell) ||
+          !match?.[2]
+        ) break;
+      } else if (handle.toLowerCase() !== authorHandle.toLowerCase() || match?.[2] !== rootId) {
+        return [];
       }
       const txt = article.querySelector('[data-testid="tweetText"]')?.textContent?.trim() ?? "";
       if (txt) chain.push(txt);
     }
     return chain;
-  }, tweet.author_handle);
+  }, { authorHandle: tweet.author_handle, rootId: tweet.external_id });
 
   if (items.length <= 1) {
     return { text: tweet.text, count: 1 };

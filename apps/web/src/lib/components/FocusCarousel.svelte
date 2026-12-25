@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { FeedbackValue, PostRecord } from "@sift/core";
-import { onMount } from "svelte";
+import { onDestroy, onMount } from "svelte";
 import FocusCard from "./FocusCard.svelte";
 import PostDetailDrawer from "./PostDetailDrawer.svelte";
 import { outboxStore } from "$lib/offline/outbox.svelte";
@@ -29,6 +29,7 @@ let trackEl = $state<HTMLDivElement | null>(null);
 let rootEl = $state<HTMLDivElement | null>(null);
 
 let suppressClick = false;
+let clickTimer: ReturnType<typeof setTimeout> | null = null;
 let previousCount = -1;
 
 let items = $derived(
@@ -125,7 +126,9 @@ function finishDrag() {
   isDragging = false;
   if (moved) {
     suppressClick = true;
-    setTimeout(() => {
+    if (clickTimer !== null) clearTimeout(clickTimer);
+    clickTimer = setTimeout(() => {
+      clickTimer = null;
       suppressClick = false;
     }, 80);
     const track = trackEl;
@@ -147,6 +150,16 @@ function onTrackPointerDown(event: PointerEvent) {
   window.addEventListener("pointerup", finishDrag);
   window.addEventListener("pointercancel", finishDrag);
 }
+
+onDestroy(() => {
+  window.removeEventListener("pointermove", onPointerMove);
+  window.removeEventListener("pointerup", finishDrag);
+  window.removeEventListener("pointercancel", finishDrag);
+  if (clickTimer !== null) {
+    clearTimeout(clickTimer);
+    clickTimer = null;
+  }
+});
 
 async function patchPost(
   id: string,

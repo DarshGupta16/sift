@@ -85,7 +85,7 @@ self.addEventListener("fetch", (event: FetchEvent) => {
     event.respondWith(caches.open(FONT_CACHE).then(async (cache) => { const cached = await cache.match(request); const update = fetch(request).then(async (r) => { if (r.ok) await cache.put(request, r.clone()); return r; }); if (cached) { event.waitUntil(update.then(() => undefined).catch(() => undefined)); return cached; } return update; }));
     return;
   }
-  if (url.origin === self.location.origin && (isSwrRoute(url.pathname) || url.pathname === "/api/analytics")) {
+  if (url.origin === self.location.origin && isSwrRoute(url.pathname)) {
     event.respondWith(caches.open(PAGE_CACHE).then(async (cache) => {
       const cached = await cache.match(request);
       const update = fetch(request).then(async (response) => { if (response.ok) await cache.put(request, response.clone()); return response; });

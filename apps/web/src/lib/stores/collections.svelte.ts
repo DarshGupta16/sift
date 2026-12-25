@@ -10,6 +10,7 @@ import { toastStore } from "$lib/stores/toast.svelte";
 class CollectionsStore {
   collections = $state<CollectionWithCount[]>([]);
   postCollectionMap = $state<Record<string, string[]>>({});
+  private toggleChains = new Map<string, Promise<boolean>>();
 
   hydrate(collections: CollectionWithCount[], postCollectionMap: Record<string, string[]>) {
     this.collections = collections;
@@ -59,24 +60,31 @@ class CollectionsStore {
   }
 
   async togglePostInCollection(collectionId: string, postId: string): Promise<boolean> {
-    const currentlyIn = this.isPostInCollection(postId, collectionId);
-    const add = !currentlyIn;
-    const res = await outboxStore.executeOrQueue({
-      kind: add ? "collection_item_add" : "collection_item_remove",
-      url: `/api/collections/${collectionId}/posts/${postId}`,
-      method: add ? "PUT" : "DELETE",
-      recordId: postId,
-      collectionId,
-      patch: null,
+    const key = `${collectionId}:${postId}`;
+    const prev = this.toggleChains.get(key) ?? Promise.resolve(true);
+    const next = prev.catch(() => true).then(async () => {
+      const currentlyIn = this.isPostInCollection(postId, collectionId);
+      const add = !currentlyIn;
+      const res = await outboxStore.executeOrQueue({
+        kind: add ? "collection_item_add" : "collection_item_remove",
+        url: `/api/collections/${collectionId}/posts/${postId}`,
+        method: add ? "PUT" : "DELETE",
+        recordId: postId,
+        collectionId,
+        patch: null,
+      });
+      if (!res.ok) {
+        toastStore.show(res.error || "Could not update collection.", "error");
+        return false;
+      }
+      if (!res.queued) {
+        this.setMembershipLocal(postId, collectionId, add);
+      }
+      return true;
     });
-    if (!res.ok) {
-      toastStore.show(res.error || "Could not update collection.", "error");
-      return false;
-    }
-    if (!res.queued) {
-      this.setMembershipLocal(postId, collectionId, add);
-    }
-    return true;
+    this.toggleChains.set(key, next);
+    next.finally(() => { if (this.toggleChains.get(key) === next) this.toggleChains.delete(key); });
+    return next;
   }
 
   async createCollection(input: {

@@ -1,3 +1,8 @@
+<script module lang="ts">
+let openDrawerCount = 0;
+let nextDrawerUid = 0;
+</script>
+
 <script lang="ts">
 import type { PostRecord } from "@sift/core";
 import CollectionPicker from "./CollectionPicker.svelte";
@@ -69,6 +74,7 @@ let externalLinks = $derived(
     .filter((link): link is { url: string; href: string } => link.href !== null),
 );
 let renderedSavedNote = $derived(renderSafeMarkdown(savedDraft));
+const savedNoteId = `drawerSavedNote-${++nextDrawerUid}`;
 
 function pad(n: number): string {
   return String(n).padStart(2, "0");
@@ -135,8 +141,14 @@ function onWindowKeydown(event: KeyboardEvent) {
 }
 
 $effect(() => {
+  openDrawerCount += 1;
   document.body.classList.add("drawer-open");
-  return () => document.body.classList.remove("drawer-open");
+  return () => {
+    openDrawerCount = Math.max(0, openDrawerCount - 1);
+    if (openDrawerCount === 0) {
+      document.body.classList.remove("drawer-open");
+    }
+  };
 });
 
 $effect(() => {
@@ -277,7 +289,7 @@ $effect(() => {
 
     <div class="note-box">
       <div class="note-head-row">
-        <label for="drawerSavedNote">Notes <small>(Markdown)</small></label>
+         <label for={savedNoteId}>Notes <small>(Markdown)</small></label>
         {#if !savedEditing}
           <button
             type="button"
@@ -291,7 +303,7 @@ $effect(() => {
 
       {#if savedEditing}
         <textarea
-          id="drawerSavedNote"
+          id={savedNoteId}
           bind:this={savedTextarea}
           bind:value={savedDraft}
           placeholder="Write personal notes in Markdown…"

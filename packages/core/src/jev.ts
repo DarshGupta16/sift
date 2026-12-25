@@ -234,7 +234,7 @@ export class JevScorer {
       relevance: readNoul("relevance"),
       substance_score:
         typeof substanceAnswer?.score === "number" && Number.isFinite(substanceAnswer.score)
-          ? substanceAnswer.score
+          ? Math.min(2, Math.max(0, substanceAnswer.score))
           : 0,
       substance_confidence: readFiniteUnit(substanceAnswer?.confidence),
       substance_probs: substanceProbs,

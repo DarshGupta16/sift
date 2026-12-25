@@ -236,7 +236,7 @@ function redactNode(value: unknown, depth: number): unknown {
     return value.slice(0, 3).map((item) => redactNode(item, depth + 1));
   }
   if (isRecord(value)) {
-    const out: Record<string, unknown> = {};
+    const out: Record<string, unknown> = Object.create(null);
     const keys = Object.keys(value).slice(0, 40);
     for (const key of keys) {
       out[key] = SENSITIVE_KEY_PATTERN.test(key) ? "[redacted]" : redactNode(value[key], depth + 1);

@@ -1,4 +1,4 @@
-export type SessionKind = "manual" | "bootstrap" | "scheduled";
+export type SessionKind = "manual" | "bootstrap" | "scheduled" | "browser";
 
 export interface ActiveSessionState {
   kind: SessionKind;

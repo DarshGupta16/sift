@@ -60,7 +60,11 @@ async function callWorker<T>(
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
-    throw new WorkerHttpError(err instanceof Error ? err.message : "Worker unreachable", 502);
+    console.warn(
+      `[worker-client] request to ${path} failed:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    throw new WorkerHttpError("Harvester worker is unreachable.", 502);
   }
 
   const data = (await response.json().catch(() => ({}))) as T & { error?: string };

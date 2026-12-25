@@ -416,12 +416,18 @@ export async function runHarvestSession(
             if (pass === "following" && !sessionSignal.aborted) {
               const followingTab = page.locator('[role="tab"]:has-text("Following")').first();
               const followingVisible = await followingTab
-                .waitFor({ state: "visible", timeout: 2000 })
+                .waitFor({ state: "visible", timeout: 4000 })
                 .then(() => true)
                 .catch(() => false);
+              let restoredFollowing = false;
               if (followingVisible && !sessionSignal.aborted) {
                 await followingTab.click().catch(() => undefined);
                 await sleepMs(1200, sessionSignal);
+                restoredFollowing = (await followingTab.getAttribute("aria-selected")) === "true";
+              }
+              if (!followingVisible || !restoredFollowing) {
+                console.warn("[harvester] failed to restore Following tab; ending Following pass to avoid mixing For You posts");
+                break;
               }
             }
           }
@@ -468,8 +474,9 @@ export async function runHarvestSession(
 
         // Only scroll down when no unread tweets remain visible in the viewport.
         const remainingVisible = await getVisibleTweetsInViewport(page);
+        const visibleQueuedIds = new Set(tweetQueue.map((q) => q.external_id));
         const hasUnreadInViewport = remainingVisible.some(
-          (v) => v.externalId !== tweet.external_id && tweetQueue.some((q) => q.external_id === v.externalId),
+          (v) => v.externalId !== tweet.external_id && visibleQueuedIds.has(v.externalId),
         );
         if (!hasUnreadInViewport) {
           await humanScrollDown(page, settings.kinematics_config, sessionSignal);

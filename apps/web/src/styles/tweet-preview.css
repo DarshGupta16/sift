@@ -1,0 +1,58 @@
+.tweet-preview {
+  position: fixed;
+  z-index: 80;
+  width: min(340px, calc(100vw - 24px));
+  background: var(--sift-surface);
+  border: 1px solid var(--sift-hairline);
+  border-radius: 6px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+  padding: 10px 12px;
+  pointer-events: none;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.tweet-preview.above {
+  transform: translateY(-100%);
+}
+
+.tweet-preview-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 4px;
+  min-width: 0;
+}
+
+.tweet-preview-author {
+  font-weight: 600;
+  color: var(--sift-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tweet-preview-handle {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10.5px;
+  color: var(--sift-muted);
+  white-space: nowrap;
+}
+
+.tweet-preview-text {
+  margin: 0;
+  color: var(--sift-ink);
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tweet-preview-foot {
+  margin: 6px 0 0;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10px;
+  color: var(--sift-muted);
+}
+

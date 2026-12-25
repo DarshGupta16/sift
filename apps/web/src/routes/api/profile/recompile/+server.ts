@@ -134,7 +134,7 @@ export const POST: RequestHandler = async ({ request }) => {
           estimated_cost_usd: 0,
           error_message: "",
         })
-        .catch(() => {});
+        .catch((err) => { console.warn("[profile/recompile] failed to persist audit_runs record:", err instanceof Error ? err.message : String(err)); });
       return json({
         ok: true,
         mode: "incremental",
@@ -194,7 +194,7 @@ export const POST: RequestHandler = async ({ request }) => {
         estimated_cost_usd: 0,
         error_message: "",
       })
-      .catch(() => {});
+      .catch((err) => { console.warn("[profile/recompile] failed to persist audit_runs record:", err instanceof Error ? err.message : String(err)); });
 
     return json({ ok: true, mode: "incremental", skipped: false, profile: nextProfile });
   } catch (err) {

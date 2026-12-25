@@ -155,6 +155,17 @@ export async function runBootstrapSession(
         const domTweets = await extractTweetsFromDom(page);
         collectUnique(domTweets, seenIds, collected);
         await humanScrollDown(page, settings.kinematics_config, signal);
+        const scrollWall = await browser.detectAuthWall(page);
+        if (scrollWall) {
+          await repo.updateSettings({ x_auth_status: "auth_required" });
+          session = await repo.updateSession(session.id, {
+            status: "auth_required",
+            ended_at: new Date().toISOString(),
+            posts_harvested: collected.length,
+            error_message: scrollWall,
+          });
+          return { session, draft: null };
+        }
       }
     }
 

@@ -53,7 +53,18 @@ export function createGraphqlResponseHandler(options: GraphqlHandlerOptions): Gr
   const logPrefix = options.logPrefix ?? "[graphql-handler]";
   // @arch-flow-step [SHARED STATE] Tracks per-endpoint repair promise chains and closed flag.
   const repairLocks = new Map<TargetEndpoint, Promise<void>>();
+  const endpointLocks = new Map<TargetEndpoint, Promise<void>>();
+  const emittedIds = new Set<string>();
   let closed = false;
+  const emitUnique = (tweets: ParsedTweet[]) => {
+    if (closed) return;
+    const fresh = tweets.filter((t) => {
+      if (emittedIds.has(t.external_id)) return false;
+      emittedIds.add(t.external_id);
+      return true;
+    });
+    if (fresh.length > 0) onTweets(fresh);
+  };
 
   // @arch-flow-step [LOCK] Serializes drift repair per endpoint, re-checks latest mapping, and falls back to DOM extraction on failure.
   const runSerializedRepair = async (endpoint: TargetEndpoint, payload: unknown): Promise<void> => {
@@ -66,7 +77,7 @@ export function createGraphqlResponseHandler(options: GraphqlHandlerOptions): Gr
         const latestMapping = await getMapping(repo, endpoint);
         const recheck = parseGraphqlPayload(payload, latestMapping);
         if (recheck.tweets.length > 0) {
-          onTweets(recheck.tweets);
+          emitUnique(recheck.tweets);
           return;
         }
         const repair = await attemptDriftRepair({
@@ -96,7 +107,7 @@ export function createGraphqlResponseHandler(options: GraphqlHandlerOptions): Gr
         if (closed) return;
         if (repair.repaired && repair.promotedMapping) {
           const retry = parseGraphqlPayload(payload, repair.promotedMapping);
-          onTweets(retry.tweets);
+          emitUnique(retry.tweets);
         } else if (repair.useDomFallback) {
           onDomFallback?.();
         }
@@ -120,6 +131,8 @@ export function createGraphqlResponseHandler(options: GraphqlHandlerOptions): Gr
     if (closed) return;
     const endpoint = detectEndpoint(res.url());
     if (!endpoint) return;
+    const previous = endpointLocks.get(endpoint) ?? Promise.resolve();
+    const next = previous.then(async () => {
     try {
       const payload: unknown = await res.json();
       if (closed) return;
@@ -136,7 +149,7 @@ export function createGraphqlResponseHandler(options: GraphqlHandlerOptions): Gr
       }
 
       if (!closed && parsed.tweets.length > 0) {
-        onTweets(parsed.tweets);
+        emitUnique(parsed.tweets);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -144,6 +157,11 @@ export function createGraphqlResponseHandler(options: GraphqlHandlerOptions): Gr
         console.warn(`${logPrefix} ignored response error on ${endpoint}: ${message}`);
       }
     }
+    }).finally(() => {
+      if (endpointLocks.get(endpoint) === next) endpointLocks.delete(endpoint);
+    });
+    endpointLocks.set(endpoint, next);
+    await next;
   };
 
   return {

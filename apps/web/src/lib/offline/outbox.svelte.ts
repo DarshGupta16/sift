@@ -53,11 +53,23 @@ class OutboxStore {
   }
   private async put(op: OfflineOp) {
     const db = await this.open();
-    return new Promise<void>((resolve, reject) => { const req = db.transaction("offline_ops", "readwrite").objectStore("offline_ops").add(op); req.onsuccess = () => resolve(); req.onerror = () => reject(req.error); });
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("offline_ops", "readwrite");
+      const req = tx.objectStore("offline_ops").add(op);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? req.error);
+      tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
+    });
   }
   private async remove(id: number) {
     const db = await this.open();
-    return new Promise<void>((resolve, reject) => { const req = db.transaction("offline_ops", "readwrite").objectStore("offline_ops").delete(id); req.onsuccess = () => resolve(); req.onerror = () => reject(req.error); });
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("offline_ops", "readwrite");
+      const req = tx.objectStore("offline_ops").delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? req.error);
+      tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
+    });
   }
   // @arch-flow-step Rebuilds all visible pending edits in deterministic client-time order.
   private async rebuild() {
@@ -123,8 +135,8 @@ class OutboxStore {
         try {
           const res = await fetch(op.url, { method: op.method, headers: { "Content-Type": "application/json" }, body: op.patch ? JSON.stringify({ ...op.patch, client_updated_at: op.clientUpdatedAt }) : undefined });
           if (res.ok || res.status === 404) { if (op.id !== undefined) await this.remove(op.id); syncedCount++; continue; }
-          if (res.status === 400) { if (op.id !== undefined) await this.remove(op.id); discardedCount++; toastStore.show("An offline change could not be applied and was discarded.", "error"); continue; }
-          if (res.status >= 500) break;
+          if (res.status >= 500 || res.status === 429) break;
+          if (res.status >= 400 && res.status < 500) { if (op.id !== undefined) await this.remove(op.id); discardedCount++; toastStore.show("An offline change could not be applied and was discarded.", "error"); continue; }
         } catch { break; }
       }
       await this.rebuild();

@@ -242,7 +242,7 @@ export class LlmClient {
             { role: "assistant", content: response.content },
             {
               role: "user",
-              content: `Your response failed JSON schema validation (${lastError.message}). Return ONLY valid JSON matching the requested schema.`,
+              content: "Your previous response failed JSON schema validation. Return ONLY valid JSON matching the requested schema.",
             },
           );
         }

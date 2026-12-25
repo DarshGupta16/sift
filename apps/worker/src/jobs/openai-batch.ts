@@ -41,6 +41,9 @@ export interface AuditBatchState {
   baseUrl?: string;
   auditRunId?: string;
   parsedGate?: { should_update: boolean; rationale: string };
+  usageRecorded?: boolean;
+  profileApplied?: boolean;
+  resultingProfileVersion?: number | null;
 }
 
 function authHeaders(apiKey: string): Record<string, string> {

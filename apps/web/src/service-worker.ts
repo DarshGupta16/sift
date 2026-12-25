@@ -33,6 +33,15 @@ async function purgeRouteCaches(paths?: string[]) {
     }
   }
 }
+function cacheFirst(event: FetchEvent, request: Request, cacheName: string) {
+  return caches.open(cacheName).then(async (cache) => {
+    const cached = await cache.match(request);
+    if (cached) return cached;
+    const response = await fetch(request);
+    if (response.ok) event.waitUntil(cache.put(request, response.clone()));
+    return response;
+  });
+}
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(STATIC_CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
 });
@@ -74,11 +83,11 @@ self.addEventListener("fetch", (event: FetchEvent) => {
     return;
   }
   if (url.origin === self.location.origin && (ASSETS.includes(url.pathname) || url.pathname.startsWith("/_app/immutable/"))) {
-    event.respondWith(caches.open(STATIC_CACHE).then(async (cache) => (await cache.match(request)) ?? fetch(request).then((response) => { if (response.ok) event.waitUntil(cache.put(request, response.clone())); return response; })));
+    event.respondWith(cacheFirst(event, request, STATIC_CACHE));
     return;
   }
   if (url.hostname === "fonts.gstatic.com") {
-    event.respondWith(caches.open(FONT_CACHE).then(async (cache) => (await cache.match(request)) ?? fetch(request).then((response) => { if (response.ok) event.waitUntil(cache.put(request, response.clone())); return response; })));
+    event.respondWith(cacheFirst(event, request, FONT_CACHE));
     return;
   }
   if (url.hostname === "fonts.googleapis.com") {

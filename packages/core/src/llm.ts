@@ -207,34 +207,11 @@ export class LlmClient {
         options.sessionId ?? null,
       );
 
+      let validated: T;
       try {
         const jsonText = extractFirstJsonObject(response.content);
         const parsedJson: unknown = JSON.parse(jsonText);
-        const validated = options.schema.parse(parsedJson);
-
-        if (options.checkCnlField) {
-          const cnlText = options.checkCnlField(validated);
-          if (cnlText) {
-            const cnl = checkCnlViolations(cnlText);
-            if (!cnl.valid) {
-              if (attempt === 0) {
-                messages.push(
-                  { role: "assistant", content: response.content },
-                  {
-                    role: "user",
-                    content: `Rewrite your JSON to remove E-Prime "to be" verbs (${cnl.violations.join(", ")}) from the instructions. Keep active voice and return strict JSON only.`,
-                  },
-                );
-                continue;
-              }
-              throw new Error(
-                `LLM output still violated E-Prime CNL after retry: ${cnl.violations.join(", ")}`,
-              );
-            }
-          }
-        }
-
-        return validated;
+        validated = options.schema.parse(parsedJson);
       } catch (err) {
         lastError = err instanceof Error ? err : new Error(String(err));
         if (attempt === 0) {
@@ -246,7 +223,32 @@ export class LlmClient {
             },
           );
         }
+        continue;
       }
+
+      if (options.checkCnlField) {
+        const cnlText = options.checkCnlField(validated);
+        if (cnlText) {
+          const cnl = checkCnlViolations(cnlText);
+          if (!cnl.valid) {
+            if (attempt === 0) {
+              messages.push(
+                { role: "assistant", content: response.content },
+                {
+                  role: "user",
+                  content: `Rewrite your JSON to remove E-Prime "to be" verbs (${cnl.violations.join(", ")}) from the instructions. Keep active voice and return strict JSON only.`,
+                },
+              );
+              continue;
+            }
+            throw new Error(
+              `LLM output still violated E-Prime CNL after retry: ${cnl.violations.join(", ")}`,
+            );
+          }
+        }
+      }
+
+      return validated;
     }
 
     throw lastError ?? new Error(`LLM call ${options.operation} failed validation.`);

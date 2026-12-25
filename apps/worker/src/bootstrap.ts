@@ -9,11 +9,6 @@ import type { Page } from "playwright";
 import { type BrowserManager, installReadOnlyGuard, setViewOnly } from "./browser";
 import { resolveRuntimeClients } from "./credentials";
 import { extractTweetsFromDom } from "./dom-fallback";
-import {
-  createGraphqlResponseHandler,
-  endpointFromBootstrapUrl,
-  type GraphqlHandlerHandle,
-} from "./harvest/graphql-handler";
 import { humanScrollDown, sleepMs } from "./kinematics";
 
 const MAX_BOOTSTRAP_SAMPLES = 150;
@@ -96,34 +91,28 @@ export async function runBootstrapSession(
 
   const collected: ParsedTweet[] = [];
   const seenIds = new Set<string>();
-  let pageRef: Page | null = null;
-  let graphqlHandler: GraphqlHandlerHandle | null = null;
+
+  const handleAuthWallIfPresent = async (page: Page): Promise<SessionRecord | null> => {
+    const wall = await browser.detectAuthWall(page);
+    if (!wall) return null;
+    await repo.updateSettings({ x_auth_status: "auth_required" });
+    session = await repo.updateSession(session.id, {
+      status: "auth_required",
+      ended_at: new Date().toISOString(),
+      posts_harvested: collected.length,
+      error_message: wall,
+    });
+    return session;
+  };
 
   try {
     const page = await browser.ensurePage();
-    pageRef = page;
     await installReadOnlyGuard(page);
 
-    graphqlHandler = createGraphqlResponseHandler({
-      repo,
-      llm,
-      sessionId: session.id,
-      detectEndpoint: endpointFromBootstrapUrl,
-      onTweets: (tweets) => collectUnique(tweets, seenIds, collected),
-      logPrefix: "[bootstrap]",
-    });
-    page.on("response", graphqlHandler.onResponse);
-
     await page.goto("https://x.com/home", { waitUntil: "domcontentloaded", timeout: 30000 });
-    const wall = await browser.detectAuthWall(page);
-    if (wall) {
-      await repo.updateSettings({ x_auth_status: "auth_required" });
-      session = await repo.updateSession(session.id, {
-        status: "auth_required",
-        ended_at: new Date().toISOString(),
-        error_message: wall,
-      });
-      return { session, draft: null };
+    const homeWall = await handleAuthWallIfPresent(page);
+    if (homeWall) {
+      return { session: homeWall, draft: null };
     }
 
     const handle = await detectOwnHandle(page);
@@ -137,16 +126,9 @@ export async function runBootstrapSession(
     for (const targetUrl of urls) {
       if (signal?.aborted || collected.length >= MAX_BOOTSTRAP_SAMPLES) break;
       await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 25000 });
-      const loopWall = await browser.detectAuthWall(page);
+      const loopWall = await handleAuthWallIfPresent(page);
       if (loopWall) {
-        await repo.updateSettings({ x_auth_status: "auth_required" });
-        session = await repo.updateSession(session.id, {
-          status: "auth_required",
-          ended_at: new Date().toISOString(),
-          posts_harvested: collected.length,
-          error_message: loopWall,
-        });
-        return { session, draft: null };
+        return { session: loopWall, draft: null };
       }
       await sleepMs(1500, signal);
 
@@ -155,16 +137,9 @@ export async function runBootstrapSession(
         const domTweets = await extractTweetsFromDom(page);
         collectUnique(domTweets, seenIds, collected);
         await humanScrollDown(page, settings.kinematics_config, signal);
-        const scrollWall = await browser.detectAuthWall(page);
+        const scrollWall = await handleAuthWallIfPresent(page);
         if (scrollWall) {
-          await repo.updateSettings({ x_auth_status: "auth_required" });
-          session = await repo.updateSession(session.id, {
-            status: "auth_required",
-            ended_at: new Date().toISOString(),
-            posts_harvested: collected.length,
-            error_message: scrollWall,
-          });
-          return { session, draft: null };
+          return { session: scrollWall, draft: null };
         }
       }
     }
@@ -222,10 +197,6 @@ export async function runBootstrapSession(
     });
     return { session, draft: null };
   } finally {
-    graphqlHandler?.close();
-    if (pageRef && graphqlHandler) {
-      pageRef.off("response", graphqlHandler.onResponse);
-    }
     await setViewOnly(false);
   }
 }

@@ -15,6 +15,22 @@ export class WorkerHttpError extends Error {
   }
 }
 
+export async function proxyWorker<T>(
+  fn: () => Promise<T>,
+  fallbackMessage: string,
+): Promise<Response> {
+  try {
+    const result = await fn();
+    return Response.json(result);
+  } catch (err) {
+    const status = err instanceof WorkerHttpError ? err.status : 502;
+    return Response.json(
+      { ok: false, error: err instanceof Error ? err.message : fallbackMessage },
+      { status },
+    );
+  }
+}
+
 export interface WorkerStatus {
   ok: boolean;
   browser_ready?: boolean;

@@ -1,6 +1,7 @@
 import {
   type FeedMode,
   type ParsedTweet,
+  type PostRecord,
   type SessionRecord,
   type SiftRepository,
   THREAD_PROB_TRIGGER,
@@ -66,7 +67,7 @@ function enqueueUniqueTweets(
 
 /**
  * @arch-archetype worker
- * @arch-summary Executes one bounded Playwright harvesting session under the single-browser lock. Intercepts GraphQL timelines, expands Show-more/self-reply threads, scores unseen posts via Jev, and paces human-like dwell and micro-scrolls. Triggers Daily Brief synthesis on completion.
+ * @arch-summary Executes one bounded Playwright harvesting session under the single-browser lock. Extracts visible DOM tweets, expands Show-more/self-reply threads, scores unseen posts via Jev, and paces human-like dwell and micro-scrolls. Triggers Daily Brief synthesis on completion.
  * @arch-assumes Single-browser lock held by caller; active taste profile and Jev client configured.
  */
 export async function runHarvestSession(
@@ -115,6 +116,7 @@ export async function runHarvestSession(
 
   const tweetQueue: ParsedTweet[] = [];
   const queuedIds = new Set<string>();
+  const seenExternalIds = new Set<string>();
   let postsHarvested = 0;
   let postsScored = 0;
   let pageRef: Page | null = null;
@@ -151,6 +153,72 @@ export async function runHarvestSession(
     return true;
   };
 
+  const handleAuthWallIfPresent = async (page: Page): Promise<SessionRecord | null> => {
+    const wall = await browser.detectAuthWall(page);
+    if (!wall) return null;
+    await repo.updateSettings({ x_auth_status: "auth_required" });
+    session = await repo.updateSession(session.id, {
+      status: "auth_required",
+      ended_at: new Date().toISOString(),
+      posts_harvested: postsHarvested,
+      posts_scored: postsScored,
+      error_message: wall,
+    });
+    return session;
+  };
+
+  const scoreAndUpdatePost = async (
+    targetPost: PostRecord,
+    operation: "jev_post_score" | "jev_thread_rescore",
+    externalId: string,
+  ): Promise<{
+    post: PostRecord;
+    relevance: number;
+    isThreadProb: number;
+    isActionableUpcoming: number;
+    watchlistTriggered: boolean;
+  } | null> => {
+    if (!jev || !profile) return null;
+    try {
+      const score = await jev.scorePost({
+        post: targetPost,
+        scoutInstructions: profile.telegraphic_instructions,
+        watchlistRules: rules,
+        operation,
+        sessionId: session.id,
+      });
+      const updated = await repo.updatePost(targetPost.id, {
+        score_status: "scored",
+        jev_model: score.jev_model,
+        relevance: score.relevance,
+        substance_score: score.substance_score,
+        substance_confidence: score.substance_confidence,
+        substance_probs: score.substance_probs,
+        is_thread_prob: score.is_thread_prob,
+        is_breaking_news: score.is_breaking_news,
+        is_actionable_upcoming: score.is_actionable_upcoming,
+        watchlist_matches: score.watchlist_matches,
+      });
+      return {
+        post: updated,
+        relevance: score.relevance,
+        isThreadProb: score.is_thread_prob,
+        isActionableUpcoming: score.is_actionable_upcoming,
+        watchlistTriggered: hasTriggeredWatchlist(
+          score.watchlist_matches,
+          rules,
+          score.is_actionable_upcoming,
+        ),
+      };
+    } catch (err) {
+      const label = operation === "jev_thread_rescore" ? "Jev thread rescore" : "Jev scoring";
+      console.warn(
+        `[harvester] ${label} failed for ${externalId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return null;
+    }
+  };
+
   try {
     const page = await browser.ensurePage();
     pageRef = page;
@@ -163,15 +231,9 @@ export async function runHarvestSession(
       return await markAborted();
     }
 
-    const wall = await browser.detectAuthWall(page);
-    if (wall) {
-      await repo.updateSettings({ x_auth_status: "auth_required" });
-      session = await repo.updateSession(session.id, {
-        status: "auth_required",
-        ended_at: new Date().toISOString(),
-        error_message: wall,
-      });
-      return session;
+    const initialWall = await handleAuthWallIfPresent(page);
+    if (initialWall) {
+      return initialWall;
     }
 
     const passes: Array<"for_you" | "following"> =
@@ -205,17 +267,9 @@ export async function runHarvestSession(
           break;
         }
 
-        const currentWall = await browser.detectAuthWall(page);
+        const currentWall = await handleAuthWallIfPresent(page);
         if (currentWall) {
-          await repo.updateSettings({ x_auth_status: "auth_required" });
-          session = await repo.updateSession(session.id, {
-            status: "auth_required",
-            ended_at: new Date().toISOString(),
-            posts_harvested: postsHarvested,
-            posts_scored: postsScored,
-            error_message: currentWall,
-          });
-          return session;
+          return currentWall;
         }
 
         if (tweetQueue.length === 0) {
@@ -233,12 +287,14 @@ export async function runHarvestSession(
         idleScrolls = 0;
 
         if (await repo.hasSeen(tweet.source, tweet.external_id)) {
+          seenExternalIds.add(tweet.external_id);
           continue;
         }
 
         const existingPost = await repo.getPostByExternalId(tweet.source, tweet.external_id);
         if (existingPost) {
           await repo.markSeen(tweet.source, tweet.external_id);
+          seenExternalIds.add(tweet.external_id);
           continue;
         }
 
@@ -246,8 +302,6 @@ export async function runHarvestSession(
         if (viewportTweet) {
           await bringTweetIntoView(page, viewportTweet, sessionSignal);
         }
-
-        const finalText = tweet.text;
 
         let post = await repo.upsertPost({
           source: tweet.source,
@@ -258,7 +312,7 @@ export async function runHarvestSession(
           posted_at: tweet.posted_at,
           harvested_at: new Date().toISOString(),
           session_id: session.id,
-          text: finalText,
+          text: tweet.text,
           is_thread: tweet.has_self_thread_cue,
           thread_post_count: 1,
           is_promoted: tweet.is_promoted,
@@ -283,54 +337,28 @@ export async function runHarvestSession(
         });
 
         await repo.markSeen(tweet.source, tweet.external_id);
+        seenExternalIds.add(tweet.external_id);
         postsHarvested += 1;
         await syncSessionProgress();
 
         if (!(await checkpoint())) {
-          return await markAborted();
+          if (options.signal?.aborted) return await markAborted();
+          break;
         }
 
         let relevance = 0;
         let isThreadProb = 0;
-        let isActionableUpcoming = 0;
         let watchlistTriggered = false;
 
         if (jev && profile && !sessionSignal.aborted) {
-          try {
-            const score = await jev.scorePost({
-              post,
-              scoutInstructions: profile.telegraphic_instructions,
-              watchlistRules: rules,
-              operation: "jev_post_score",
-              sessionId: session.id,
-            });
-            relevance = score.relevance;
-            isThreadProb = score.is_thread_prob;
-            isActionableUpcoming = score.is_actionable_upcoming;
-            watchlistTriggered = hasTriggeredWatchlist(
-              score.watchlist_matches,
-              rules,
-              isActionableUpcoming,
-            );
-
-            post = await repo.updatePost(post.id, {
-              score_status: "scored",
-              jev_model: score.jev_model,
-              relevance: score.relevance,
-              substance_score: score.substance_score,
-              substance_confidence: score.substance_confidence,
-              substance_probs: score.substance_probs,
-              is_thread_prob: score.is_thread_prob,
-              is_breaking_news: score.is_breaking_news,
-              is_actionable_upcoming: score.is_actionable_upcoming,
-              watchlist_matches: score.watchlist_matches,
-            });
+          const scored = await scoreAndUpdatePost(post, "jev_post_score", tweet.external_id);
+          if (scored) {
+            post = scored.post;
+            relevance = scored.relevance;
+            isThreadProb = scored.isThreadProb;
+            watchlistTriggered = scored.watchlistTriggered;
             postsScored += 1;
             await syncSessionProgress();
-          } catch (err) {
-            console.warn(
-              `[harvester] Jev scoring failed for ${tweet.external_id}: ${err instanceof Error ? err.message : String(err)}`,
-            );
           }
         }
 
@@ -369,36 +397,15 @@ export async function runHarvestSession(
               thread_post_count: thread.count,
             });
             if (jev && profile) {
-              try {
-                const rescore = await jev.scorePost({
-                  post,
-                  scoutInstructions: profile.telegraphic_instructions,
-                  watchlistRules: rules,
-                  operation: "jev_thread_rescore",
-                  sessionId: session.id,
-                });
-                relevance = rescore.relevance;
-                watchlistTriggered = hasTriggeredWatchlist(
-                  rescore.watchlist_matches,
-                  rules,
-                  rescore.is_actionable_upcoming,
-                );
-                post = await repo.updatePost(post.id, {
-                  score_status: "scored",
-                  jev_model: rescore.jev_model,
-                  relevance: rescore.relevance,
-                  substance_score: rescore.substance_score,
-                  substance_confidence: rescore.substance_confidence,
-                  substance_probs: rescore.substance_probs,
-                  is_thread_prob: rescore.is_thread_prob,
-                  is_breaking_news: rescore.is_breaking_news,
-                  is_actionable_upcoming: rescore.is_actionable_upcoming,
-                  watchlist_matches: rescore.watchlist_matches,
-                });
-              } catch (err) {
-                console.warn(
-                  `[harvester] Jev thread rescore failed for ${tweet.external_id}: ${err instanceof Error ? err.message : String(err)}`,
-                );
+              const rescored = await scoreAndUpdatePost(
+                post,
+                "jev_thread_rescore",
+                tweet.external_id,
+              );
+              if (rescored) {
+                post = rescored.post;
+                relevance = rescored.relevance;
+                watchlistTriggered = rescored.watchlistTriggered;
               }
             }
           }
@@ -433,15 +440,9 @@ export async function runHarvestSession(
           }
         }
 
-        const shouldFetchArticle =
-          tweet.external_urls.length > 0 &&
-          (relevance >= settings.default_relevance_threshold || watchlistTriggered);
-        if (shouldFetchArticle) {
-          await repo.updatePost(post.id, { article_status: "pending" });
-        }
-
         if (!(await checkpoint())) {
-          return await markAborted();
+          if (options.signal?.aborted) return await markAborted();
+          break;
         }
 
         if (tweet.is_promoted && watchlistTriggered) {
@@ -472,9 +473,13 @@ export async function runHarvestSession(
           break;
         }
 
-        // Only scroll down when no unread tweets remain visible in the viewport.
+        // Only scroll down when no unread, unseen queued tweets remain visible in the viewport.
         const remainingVisible = await getVisibleTweetsInViewport(page);
-        const visibleQueuedIds = new Set(tweetQueue.map((q) => q.external_id));
+        const visibleQueuedIds = new Set(
+          tweetQueue
+            .map((q) => q.external_id)
+            .filter((id) => !seenExternalIds.has(id)),
+        );
         const hasUnreadInViewport = remainingVisible.some(
           (v) => v.externalId !== tweet.external_id && visibleQueuedIds.has(v.externalId),
         );

@@ -25,7 +25,37 @@ describe("scheduler", () => {
     const b = computeScheduledMinute("2026-01-10", morningWindow);
     expect(a).toBe(b);
     expect(a).toBeGreaterThanOrEqual(8 * 60);
-    expect(a).toBeLessThanOrEqual(9 * 60 + 30);
+    expect(a).toBeLessThanOrEqual(8 * 60 + 30);
+  });
+
+  test("computeScheduledMinute respects zero jitter, positive jitter, and window span clamping", () => {
+    const zeroJitter = computeScheduledMinute("2026-01-10", {
+      ...morningWindow,
+      jitter_minutes: 0,
+    });
+    expect(zeroJitter).toBe(8 * 60);
+
+    const negativeJitter = computeScheduledMinute("2026-01-10", {
+      ...morningWindow,
+      jitter_minutes: -15,
+    });
+    expect(negativeJitter).toBe(8 * 60);
+
+    const boundedJitter = computeScheduledMinute("2026-01-10", {
+      ...morningWindow,
+      jitter_minutes: 10,
+    });
+    expect(boundedJitter).toBeGreaterThanOrEqual(8 * 60);
+    expect(boundedJitter).toBeLessThanOrEqual(8 * 60 + 10);
+
+    const clampedJitter = computeScheduledMinute("2026-01-10", {
+      ...morningWindow,
+      start_time: "08:00",
+      end_time: "08:20",
+      jitter_minutes: 60,
+    });
+    expect(clampedJitter).toBeGreaterThanOrEqual(8 * 60);
+    expect(clampedJitter).toBeLessThanOrEqual(8 * 60 + 20);
   });
 
   test("safety gate blocks unless onboarding, auth, and active profile are all ready", () => {

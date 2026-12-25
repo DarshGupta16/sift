@@ -5,8 +5,7 @@ import { loadWorkerConfig } from "./config";
 import { startControlServer } from "./control-server";
 import { SessionCoordinator } from "./coordinator";
 import { runHarvestSession } from "./harvester";
-import { runArticleFetcherJob } from "./jobs/article-fetcher";
-import { pollPendingAuditBatchIfDue, runAuditJob } from "./jobs/audit-job";
+import { runAuditJob } from "./jobs/audit-job";
 import { runPrunerJob } from "./jobs/pruner";
 import { runScorerRetryJob } from "./jobs/scorer-retry";
 import { startSchedulerLoop } from "./scheduler";
@@ -102,7 +101,7 @@ async function main() {
     },
   });
 
-  // @arch-flow-step [SHARED STATE] Schedules 60s scorer-retry and 45s article-fetcher intervals with in-flight overlap guards.
+  // @arch-flow-step [SHARED STATE] Schedules 60s scorer-retry interval with in-flight overlap guard.
   let scorerRetryRunning = false;
   const retryTimer = setInterval(() => {
     if (scorerRetryRunning) return;
@@ -114,29 +113,6 @@ async function main() {
       });
   }, 60_000);
 
-  let articleFetcherRunning = false;
-  const articleTimer = setInterval(() => {
-    if (articleFetcherRunning) return;
-    articleFetcherRunning = true;
-    void runArticleFetcherJob(repo)
-      .catch((err) => console.error("[article-fetcher] error:", err))
-      .finally(() => {
-        articleFetcherRunning = false;
-      });
-  }, 45_000);
-
-  // @arch-flow-step [SHARED STATE] Polls pending OpenAI audit batches every 15 minutes so completed batches apply before the next 03:30 run.
-  let auditPollRunning = false;
-  const auditPollTimer = setInterval(() => {
-    if (auditPollRunning) return;
-    auditPollRunning = true;
-    void pollPendingAuditBatchIfDue(repo)
-      .catch((err) => console.error("[audit-poll] error:", err))
-      .finally(() => {
-        auditPollRunning = false;
-      });
-  }, 15 * 60_000);
-
   // @arch-flow-step Registers SIGTERM/SIGINT shutdown handler to stop scheduler, clear timers, abort active session, and close Chromium.
   let shuttingDown = false;
   const shutdown = async () => {
@@ -145,8 +121,6 @@ async function main() {
     console.log("[worker] shutting down...");
     stopScheduler();
     clearInterval(retryTimer);
-    clearInterval(articleTimer);
-    clearInterval(auditPollTimer);
     control.abortActiveSession();
     const waitDeadline = Date.now() + 10_000;
     while (coordinator.isBusy() && Date.now() < waitDeadline) {

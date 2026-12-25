@@ -1,7 +1,7 @@
 import type PocketBase from "pocketbase";
 import { COLLECTIONS } from "../constants";
 import type { UsageLogRecord, AuditRunRecord } from "../types";
-import { escapeFilterValue, isNotFoundError, isUniqueConstraintError } from "./helpers";
+import { escapeFilterValue, isNotFoundError } from "./helpers";
 
 export async function recordUsage(pb: PocketBase, input: Omit<UsageLogRecord, "id" | "created">): Promise<UsageLogRecord> {
     return pb.collection(COLLECTIONS.usageLogs).create<UsageLogRecord>(input);

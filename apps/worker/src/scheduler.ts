@@ -77,14 +77,17 @@ export function getLocalClock(
 
 /**
  * Computes the deterministic target minute-of-day for a window on a local date.
- * Always lies inside `[start_time, end_time]`.
+ * Applies a deterministic offset in `[0, Math.min(jitter_minutes, span)]` from `start_time`,
+ * clamped to stay inside `[start_time, end_time]`. Schedules at `start_time` when `jitter_minutes <= 0`.
  */
 export function computeScheduledMinute(localDate: string, window: ScheduleWindow): number {
   const start = parseTimeToMinutes(window.start_time);
   const end = parseTimeToMinutes(window.end_time);
   if (start === end) return start;
   const span = end > start ? end - start : 1440 - start + end;
-  const jitter = deterministicHash(`${localDate}:${window.id}`) % (span + 1);
+  const maxJitter = Math.min(Math.max(0, Math.floor(window.jitter_minutes)), span);
+  if (maxJitter <= 0) return start;
+  const jitter = deterministicHash(`${localDate}:${window.id}`) % (maxJitter + 1);
   return (start + jitter) % 1440;
 }
 

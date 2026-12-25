@@ -1,7 +1,7 @@
 import type PocketBase from "pocketbase";
 import { COLLECTIONS } from "../constants";
 import type { PruneResult, PostRecord, CollectionItemRecord, SeenItemRecord } from "../types";
-import { escapeFilterValue, isNotFoundError, isUniqueConstraintError } from "./helpers";
+import { escapeFilterValue } from "./helpers";
 
 /**
  * Enforces Hard Invariant #7:

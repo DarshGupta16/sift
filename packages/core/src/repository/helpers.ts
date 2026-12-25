@@ -1,3 +1,5 @@
+import type { PostRecord } from "../types";
+
 export function escapeFilterValue(value: string): string {
   return value.replace(/[\u0000-\u001f\u007f]/g, " ").replaceAll("\\", "\\\\").replaceAll('"', '\\"');
 }
@@ -24,8 +26,6 @@ export function isUniqueConstraintError(err: unknown): boolean {
     combined.includes("constraint")
   );
 }
-
-import type { PostRecord } from "../types";
 
 export function mergeExistingPostForUpsert(
   existing: PostRecord,

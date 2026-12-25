@@ -116,7 +116,7 @@ export async function pruneExpiredData(store: MemoryStore, nowIso: string, postT
   const savedPostIds = new Set([...store.collectionItems.values()].map((item) => item.post_id));
   let postsDeleted = 0;
   for (const [id, post] of [...store.posts.entries()]) {
-    if (post.pinned || savedPostIds.has(id) || post.harvested_at >= postCutoffIso) continue;
+    if (post.pinned || savedPostIds.has(id) || !post.harvested_at || post.harvested_at >= postCutoffIso) continue;
     const hasActionableFeedback = post.feedback === "down" || Boolean(post.user_note?.trim());
     if (hasActionableFeedback && !post.feedback_audited) continue;
     store.posts.delete(id); postsDeleted += 1;

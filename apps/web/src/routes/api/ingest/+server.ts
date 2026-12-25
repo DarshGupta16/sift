@@ -79,34 +79,7 @@ export const POST: RequestHandler = async ({ request }) => {
     feedback_audited: existing?.feedback_audited ?? false,
   });
 
-  let resultPost = post;
-  if (existing) {
-    const userPatch: {
-      pinned?: boolean;
-      feedback?: typeof input.feedback;
-      user_note?: string;
-    } = {};
-    if (input.pinned === true && !existing.pinned) userPatch.pinned = true;
-    if (
-      input.feedback &&
-      input.feedback !== "none" &&
-      input.feedback !== existing.feedback
-    ) {
-      userPatch.feedback = input.feedback;
-    }
-    if (
-      typeof input.user_note === "string" &&
-      input.user_note !== "" &&
-      input.user_note !== existing.user_note
-    ) {
-      userPatch.user_note = input.user_note;
-    }
-    if (Object.keys(userPatch).length > 0) {
-      resultPost = await repo.updatePost(post.id, userPatch);
-    }
-  }
-
   await repo.markSeen(input.source, input.external_id, nowIso);
 
-  return json({ ok: true, id: post.id, post: resultPost }, { status: existing ? 200 : 201 });
+  return json({ ok: true, id: post.id, post }, { status: existing ? 200 : 201 });
 };

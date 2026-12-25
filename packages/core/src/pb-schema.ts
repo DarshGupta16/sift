@@ -1,4 +1,5 @@
 import type PocketBase from "pocketbase";
+import { isNotFoundError } from "./repository/helpers";
 import {
   ARTICLE_STATUSES,
   AUDIT_RUN_MODES,
@@ -262,13 +263,6 @@ function buildCollectionDefs(sessionCollectionId: string): CollectionDef[] {
       indexes: ["CREATE UNIQUE INDEX idx_settings_singleton ON settings (singleton_key)"],
     },
   ];
-}
-
-function isNotFoundError(err: unknown): boolean {
-  if (typeof err === "object" && err !== null && "status" in err) {
-    return (err as { status?: number }).status === 404;
-  }
-  return false;
 }
 
 async function upsertCollection(pb: PocketBase, def: CollectionDef): Promise<string> {

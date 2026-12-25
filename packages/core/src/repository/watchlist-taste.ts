@@ -1,7 +1,7 @@
 import type PocketBase from "pocketbase";
 import { COLLECTIONS } from "../constants";
 import type { WatchlistRuleRecord, TasteProfileRecord } from "../types";
-import { escapeFilterValue, isNotFoundError, isUniqueConstraintError } from "./helpers";
+import { isNotFoundError } from "./helpers";
 
 export async function listWatchlistRules(pb: PocketBase, enabledOnly = false): Promise<WatchlistRuleRecord[]> {
     return pb.collection(COLLECTIONS.watchlistRules).getFullList<WatchlistRuleRecord>({

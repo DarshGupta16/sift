@@ -2,7 +2,7 @@ import type PocketBase from "pocketbase";
 import { COLLECTIONS } from "../constants";
 import type { TargetEndpoint } from "../constants";
 import type { ParserMappingRecord } from "../types";
-import { escapeFilterValue, isNotFoundError, isUniqueConstraintError } from "./helpers";
+import { escapeFilterValue, isNotFoundError } from "./helpers";
 
 export async function getActiveParserMapping(pb: PocketBase, endpoint: TargetEndpoint): Promise<ParserMappingRecord | null> {
     try {

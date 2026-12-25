@@ -9,16 +9,24 @@ class NetworkStore {
   pendingCount = $state(0);
   syncing = $state(false);
   private refs = 0;
+  private handleOnline = () => { this.online = true; };
+  private handleOffline = () => { this.online = false; };
   // @arch-flow-step Attaches shared connectivity listeners once and tears them down by reference count.
   init() {
     if (typeof window === "undefined") return () => {};
     this.refs++;
-    this.online = navigator.onLine;
-    const online = () => { this.online = true; };
-    const offline = () => { this.online = false; };
-    window.addEventListener("online", online);
-    window.addEventListener("offline", offline);
-    return () => { window.removeEventListener("online", online); window.removeEventListener("offline", offline); this.refs = Math.max(0, this.refs - 1); };
+    if (this.refs === 1) {
+      this.online = navigator.onLine;
+      window.addEventListener("online", this.handleOnline);
+      window.addEventListener("offline", this.handleOffline);
+    }
+    return () => {
+      this.refs = Math.max(0, this.refs - 1);
+      if (this.refs === 0) {
+        window.removeEventListener("online", this.handleOnline);
+        window.removeEventListener("offline", this.handleOffline);
+      }
+    };
   }
   // @arch-flow-step Blocks actions that cannot be safely queued and gives the user a clear reason.
   requireOnline(actionLabel: string) {

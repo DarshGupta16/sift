@@ -290,7 +290,7 @@ export async function fetchAndExtractArticle(
     }
 
     const contentLength = Number(response.headers.get("content-length") ?? "0");
-    if (contentLength > maxBytes) return null;
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) return null;
 
     const html = await readBodyWithinLimit(response, maxBytes);
     if (html === null) return null;

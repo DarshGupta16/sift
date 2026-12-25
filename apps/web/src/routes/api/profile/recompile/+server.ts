@@ -102,11 +102,11 @@ export const POST: RequestHandler = async ({ request }) => {
       harvested_at: p.harvested_at,
     }));
 
-    if (!gate.should_update) {
-      const unchangedIds = await getUnchangedAuditedIds();
-      if (unchangedIds.length > 0) {
-        await repo.markPostsFeedbackAudited(unchangedIds);
-      }
+    const persistAuditRun = async (params: {
+      shouldUpdate: boolean;
+      rationale: string;
+      resultingProfileVersion: number | null;
+    }) => {
       await repo
         .createAuditRun({
           mode: "manual_recompile",
@@ -125,16 +125,33 @@ export const POST: RequestHandler = async ({ request }) => {
             model: creds.llmAuditModel,
           },
           gate_result: gate,
-          should_update: false,
-          rationale: gate.rationale || "Feedback did not introduce new preferences.",
-          resulting_profile_version: null,
+          should_update: params.shouldUpdate,
+          rationale: params.rationale,
+          resulting_profile_version: params.resultingProfileVersion,
           submitted_at: submittedAt,
           last_polled_at: submittedAt,
           completed_at: new Date().toISOString(),
           estimated_cost_usd: 0,
           error_message: "",
         })
-        .catch((err) => { console.warn("[profile/recompile] failed to persist audit_runs record:", err instanceof Error ? err.message : String(err)); });
+        .catch((err) => {
+          console.warn(
+            "[profile/recompile] failed to persist audit_runs record:",
+            err instanceof Error ? err.message : String(err),
+          );
+        });
+    };
+
+    if (!gate.should_update) {
+      const unchangedIds = await getUnchangedAuditedIds();
+      if (unchangedIds.length > 0) {
+        await repo.markPostsFeedbackAudited(unchangedIds);
+      }
+      await persistAuditRun({
+        shouldUpdate: false,
+        rationale: gate.rationale || "Feedback did not introduce new preferences.",
+        resultingProfileVersion: null,
+      });
       return json({
         ok: true,
         mode: "incremental",
@@ -167,34 +184,11 @@ export const POST: RequestHandler = async ({ request }) => {
     if (unchangedIds.length > 0) {
       await repo.markPostsFeedbackAudited(unchangedIds);
     }
-    await repo
-      .createAuditRun({
-        mode: "manual_recompile",
-        status: "completed",
-        batch_id: "",
-        input_file_id: "",
-        output_file_id: "",
-        custom_id: "",
-        model: creds.llmAuditModel,
-        base_url: creds.llmAuditBaseUrl,
-        post_ids: feedbackPosts.map((p) => p.id),
-        feedback_snapshot: feedbackSnapshot,
-        request_payload: {
-          system: PROMPTS.auditGate.system,
-          user: userPrompt,
-          model: creds.llmAuditModel,
-        },
-        gate_result: gate,
-        should_update: true,
-        rationale: compiled.audit_diff_note || gate.rationale,
-        resulting_profile_version: nextProfile.version,
-        submitted_at: submittedAt,
-        last_polled_at: submittedAt,
-        completed_at: new Date().toISOString(),
-        estimated_cost_usd: 0,
-        error_message: "",
-      })
-      .catch((err) => { console.warn("[profile/recompile] failed to persist audit_runs record:", err instanceof Error ? err.message : String(err)); });
+    await persistAuditRun({
+      shouldUpdate: true,
+      rationale: compiled.audit_diff_note || gate.rationale,
+      resultingProfileVersion: nextProfile.version,
+    });
 
     return json({ ok: true, mode: "incremental", skipped: false, profile: nextProfile });
   } catch (err) {

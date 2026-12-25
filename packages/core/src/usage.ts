@@ -1,3 +1,4 @@
+import { getLocalDateString } from "./brief";
 import type { UsageTimeframe } from "./constants";
 import type {
   ModelPricingMap,
@@ -54,23 +55,9 @@ function finalizeTotals(totals: UsageTotals): UsageTotals {
   };
 }
 
-function formatDateInTz(iso: string, timeZone: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso.slice(0, 10);
-  try {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(date);
-  } catch {
-    return date.toISOString().slice(0, 10);
-  }
-}
-
 function bucketKeyForTimeframe(iso: string, timeframe: UsageTimeframe, timeZone: string): string {
-  const ymd = formatDateInTz(iso, timeZone);
+  const date = new Date(iso);
+  const ymd = Number.isNaN(date.getTime()) ? iso.slice(0, 10) : getLocalDateString(date, timeZone);
   if (timeframe === "daily") {
     return ymd;
   }

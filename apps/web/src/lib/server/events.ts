@@ -43,7 +43,7 @@ type Listener = (msg: SseEventMessage) => void;
 const listeners = new Set<Listener>();
 let subscribed = false;
 let subscribingPromise: Promise<void> | null = null;
-let disconnectHookInstalled = false;
+const hookedClients = new WeakSet<Awaited<ReturnType<typeof getPocketBaseClient>>>();
 let generation = 0;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectAttempt = 0;
@@ -104,8 +104,8 @@ async function ensureRealtimeSubscribed(): Promise<void> {
   subscribingPromise = (async () => {
     try {
       const pb = await getPocketBaseClient();
-      if (!disconnectHookInstalled) {
-        disconnectHookInstalled = true;
+      if (!hookedClients.has(pb)) {
+        hookedClients.add(pb);
         const origOnDisconnect = pb.realtime.onDisconnect;
         pb.realtime.onDisconnect = (activeSubscriptions) => {
           subscribed = false;

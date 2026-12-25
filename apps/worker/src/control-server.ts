@@ -5,7 +5,7 @@ import { runBootstrapSession } from "./bootstrap";
 import { type BrowserManager, isViewOnly } from "./browser";
 import { SessionCoordinator } from "./coordinator";
 import { runHarvestSession } from "./harvester";
-import { getPendingAuditBatchState, runAuditJob } from "./jobs/audit-job";
+import { runAuditJob } from "./jobs/audit-job";
 import { runBriefJob } from "./jobs/brief-job";
 
 const runSessionBodySchema = z.object({
@@ -226,11 +226,10 @@ export function startControlServer(params: {
         }
 
         if (req.method === "GET" && pathname === "/jobs/audit/status") {
-          const pending = await getPendingAuditBatchState();
           return json({
             ok: true,
-            pending: pending !== null,
-            batch: pending,
+            pending: false,
+            batch: null,
           });
         }
 

@@ -20,6 +20,14 @@ export interface OfflineOp {
   clientUpdatedAt: string;
 }
 type SettingsPatch = Record<string, unknown>;
+function routesForOp(op: OfflineOp): string[] | undefined {
+  if (op.kind === "post_patch") return ["/", "/feed", "/watchlist", "/audits", "/collections", "/collections/*"];
+  if (op.kind === "collection_patch" || op.kind === "collection_item_add" || op.kind === "collection_item_remove") {
+    return ["/", "/feed", "/collections", "/collections/*"];
+  }
+  if (op.kind === "watchlist_patch" || op.kind === "watchlist_delete") return ["/watchlist", "/"];
+  return undefined;
+}
 /**
  * @arch-archetype state-store
  * @arch-rule Persist mutations FIFO and reconstruct optimistic overlays from the durable queue.
@@ -71,9 +79,9 @@ class OutboxStore {
       tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
     });
   }
-  // @arch-flow-step Rebuilds all visible pending edits in deterministic client-time order.
+  // @arch-flow-step Rebuilds all visible pending edits in strict FIFO order matching flush().
   private async rebuild() {
-    const ops = (await this.all()).sort((a,b) => a.clientUpdatedAt.localeCompare(b.clientUpdatedAt) || (a.id ?? 0) - (b.id ?? 0));
+    const ops = (await this.all()).sort((a,b) => (a.id ?? 0) - (b.id ?? 0));
     const posts: Record<string, Partial<PostRecord>> = {}; let settings: SettingsPatch | null = null;
     const watch: Record<string, { enabled?: boolean }> = {}; const deleted: Record<string, true> = {};
     const colPatches: Record<string, Record<string, unknown>> = {};
@@ -121,7 +129,7 @@ class OutboxStore {
     if (!navigator.onLine) return enqueue();
     try {
       const res = await fetch(op.url, { method: op.method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-      if (res.ok) { sendSwInvalidate(); return { queued: false, ok: true, data: await res.json().catch(() => null) }; }
+      if (res.ok) { sendSwInvalidate(routesForOp(op)); return { queued: false, ok: true, data: await res.json().catch(() => null) }; }
       if (res.status >= 500) return enqueue();
       return { queued: false, ok: false, error: ((await res.json().catch(() => ({}))) as { error?: string }).error ?? "Could not save change." };
     } catch { return enqueue(); }
@@ -130,17 +138,24 @@ class OutboxStore {
   async flush(onFlushed?: () => Promise<void>) {
     if (this.flushing || !navigator.onLine) return;
     this.flushing = true; networkStore.syncing = true; let syncedCount = 0; let discardedCount = 0;
+    let invalidateAll = false;
+    const invalidatePaths = new Set<string>();
+    const trackOpRoutes = (op: OfflineOp) => {
+      const routes = routesForOp(op);
+      if (!routes) invalidateAll = true;
+      else for (const r of routes) invalidatePaths.add(r);
+    };
     try {
       for (const op of (await this.all()).sort((a,b) => (a.id ?? 0) - (b.id ?? 0))) {
         try {
           const res = await fetch(op.url, { method: op.method, headers: { "Content-Type": "application/json" }, body: op.patch ? JSON.stringify({ ...op.patch, client_updated_at: op.clientUpdatedAt }) : undefined });
-          if (res.ok || res.status === 404) { if (op.id !== undefined) await this.remove(op.id); syncedCount++; continue; }
+          if (res.ok || res.status === 404) { if (op.id !== undefined) await this.remove(op.id); if (res.ok) { syncedCount++; trackOpRoutes(op); } continue; }
           if (res.status >= 500 || res.status === 429) break;
-          if (res.status >= 400 && res.status < 500) { if (op.id !== undefined) await this.remove(op.id); discardedCount++; toastStore.show("An offline change could not be applied and was discarded.", "error"); continue; }
+          if (res.status >= 400 && res.status < 500) { if (op.id !== undefined) await this.remove(op.id); discardedCount++; trackOpRoutes(op); toastStore.show("An offline change could not be applied and was discarded.", "error"); continue; }
         } catch { break; }
       }
       await this.rebuild();
-      if (syncedCount || discardedCount) { sendSwInvalidate(); await onFlushed?.(); }
+      if (syncedCount || discardedCount) { sendSwInvalidate(invalidateAll ? undefined : [...invalidatePaths]); await onFlushed?.(); }
       if (syncedCount) toastStore.show(`Synced ${syncedCount} offline change${syncedCount === 1 ? "" : "s"}.`, "success");
     } finally { this.flushing = false; networkStore.syncing = false; }
   }

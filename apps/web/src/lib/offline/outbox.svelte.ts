@@ -1,0 +1,96 @@
+import type { PostRecord } from "@sift/core";
+import { networkStore, sendSwInvalidate } from "$lib/stores/network.svelte";
+import { toastStore } from "$lib/stores/toast.svelte";
+export type OfflineOpKind = "post_patch" | "settings_patch" | "watchlist_patch" | "watchlist_delete";
+export interface OfflineOp { id?: number; kind: OfflineOpKind; url: string; method: "PATCH" | "DELETE"; recordId?: string; patch: Record<string, unknown> | null; clientUpdatedAt: string }
+type SettingsPatch = Record<string, unknown>;
+/**
+ * @arch-archetype state-store
+ * @arch-rule Persist mutations FIFO and reconstruct optimistic overlays from the durable queue.
+ * @arch-summary Queues offline-safe edits and replays them when connectivity returns.
+ * @arch-assumes IndexedDB is available in the browser; APIs accept client_updated_at.
+ */
+class OutboxStore {
+  postPatches = $state<Record<string, Partial<PostRecord>>>({});
+  settingsPatch = $state<SettingsPatch | null>(null);
+  watchlistPatches = $state<Record<string, { enabled?: boolean }>>({});
+  deletedWatchlistIds = $state<Record<string, true>>({});
+  pendingCount = $state(0);
+  ready = $state(false);
+  private db: Promise<IDBDatabase> | null = null;
+  private flushing = false;
+  // @arch-flow-step Opens the one-store IndexedDB queue and upgrades it additively.
+  private open() {
+    if (!this.db) this.db = new Promise((resolve, reject) => {
+      const req = indexedDB.open("sift-offline-ops", 1);
+      req.onupgradeneeded = () => { const db = req.result; if (!db.objectStoreNames.contains("offline_ops")) { const store = db.createObjectStore("offline_ops", { keyPath: "id", autoIncrement: true }); store.createIndex("clientUpdatedAt", "clientUpdatedAt"); } };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => { this.db = null; reject(req.error); };
+    });
+    return this.db;
+  }
+  private async all(): Promise<OfflineOp[]> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => { const req = db.transaction("offline_ops").objectStore("offline_ops").getAll(); req.onsuccess = () => resolve(req.result as OfflineOp[]); req.onerror = () => reject(req.error); });
+  }
+  private async put(op: OfflineOp) {
+    const db = await this.open();
+    return new Promise<void>((resolve, reject) => { const req = db.transaction("offline_ops", "readwrite").objectStore("offline_ops").add(op); req.onsuccess = () => resolve(); req.onerror = () => reject(req.error); });
+  }
+  private async remove(id: number) {
+    const db = await this.open();
+    return new Promise<void>((resolve, reject) => { const req = db.transaction("offline_ops", "readwrite").objectStore("offline_ops").delete(id); req.onsuccess = () => resolve(); req.onerror = () => reject(req.error); });
+  }
+  // @arch-flow-step Rebuilds all visible pending edits in deterministic client-time order.
+  private async rebuild() {
+    const ops = (await this.all()).sort((a,b) => a.clientUpdatedAt.localeCompare(b.clientUpdatedAt) || (a.id ?? 0) - (b.id ?? 0));
+    const posts: Record<string, Partial<PostRecord>> = {}; let settings: SettingsPatch | null = null;
+    const watch: Record<string, { enabled?: boolean }> = {}; const deleted: Record<string, true> = {};
+    for (const op of ops) {
+      if (op.kind === "post_patch" && op.recordId && op.patch) posts[op.recordId] = { ...posts[op.recordId], ...op.patch } as Partial<PostRecord>;
+      if (op.kind === "settings_patch" && op.patch) settings = { ...(settings ?? {}), ...op.patch };
+      if (op.kind === "watchlist_patch" && op.recordId && op.patch) watch[op.recordId] = { ...watch[op.recordId], ...op.patch };
+      if (op.kind === "watchlist_delete" && op.recordId) deleted[op.recordId] = true;
+    }
+    this.postPatches = posts; this.settingsPatch = settings; this.watchlistPatches = watch; this.deletedWatchlistIds = deleted;
+    this.pendingCount = ops.length; networkStore.pendingCount = ops.length;
+  }
+  async init() {
+    if (typeof window === "undefined") return;
+    try { await this.rebuild(); } catch { /* Keep app usable if IndexedDB is blocked */ }
+    finally { this.ready = true; }
+  }
+  applyPostOverlay(post: PostRecord) { return { ...post, ...this.postPatches[post.id] }; }
+  // @arch-flow-step Sends immediately online or persists a replayable operation on offline/network failure.
+  async executeOrQueue(params: Omit<OfflineOp, "clientUpdatedAt" | "id">): Promise<{ queued: boolean; ok: boolean; data?: unknown; error?: string }> {
+    const op: OfflineOp = { ...params, clientUpdatedAt: new Date().toISOString() };
+    const body = params.patch ? { ...params.patch, client_updated_at: op.clientUpdatedAt } : undefined;
+    const enqueue = async () => { await this.put(op); await this.rebuild(); toastStore.show("Saved offline — will sync when back online.", "info"); return { queued: true, ok: true }; };
+    if (!navigator.onLine) return enqueue();
+    try {
+      const res = await fetch(op.url, { method: op.method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+      if (res.ok) { sendSwInvalidate(); return { queued: false, ok: true, data: await res.json().catch(() => null) }; }
+      if (res.status >= 500) return enqueue();
+      return { queued: false, ok: false, error: ((await res.json().catch(() => ({}))) as { error?: string }).error ?? "Could not save change." };
+    } catch { return enqueue(); }
+  }
+  // @arch-flow-step Replays operations FIFO, retaining the queue at the first transient failure.
+  async flush(onFlushed?: () => Promise<void>) {
+    if (this.flushing || !navigator.onLine) return;
+    this.flushing = true; networkStore.syncing = true; let syncedCount = 0; let discardedCount = 0;
+    try {
+      for (const op of (await this.all()).sort((a,b) => (a.id ?? 0) - (b.id ?? 0))) {
+        try {
+          const res = await fetch(op.url, { method: op.method, headers: { "Content-Type": "application/json" }, body: op.patch ? JSON.stringify({ ...op.patch, client_updated_at: op.clientUpdatedAt }) : undefined });
+          if (res.ok || res.status === 404) { if (op.id !== undefined) await this.remove(op.id); syncedCount++; continue; }
+          if (res.status === 400) { if (op.id !== undefined) await this.remove(op.id); discardedCount++; toastStore.show("An offline change could not be applied and was discarded.", "error"); continue; }
+          if (res.status >= 500) break;
+        } catch { break; }
+      }
+      await this.rebuild();
+      if (syncedCount || discardedCount) { sendSwInvalidate(); await onFlushed?.(); }
+      if (syncedCount) toastStore.show(`Synced ${syncedCount} offline change${syncedCount === 1 ? "" : "s"}.`, "success");
+    } finally { this.flushing = false; networkStore.syncing = false; }
+  }
+}
+export const outboxStore = new OutboxStore();

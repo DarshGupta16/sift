@@ -92,6 +92,7 @@ export interface BaseRecord {
 }
 
 export interface PostRecord extends BaseRecord {
+  field_updated_at?: Record<string, string>;
   source: PostSource;
   external_id: string;
   url: string;
@@ -131,6 +132,7 @@ export interface SeenItemRecord extends BaseRecord {
 }
 
 export interface WatchlistRuleRecord extends BaseRecord {
+  field_updated_at?: Record<string, string>;
   slug: string;
   user_intent: string;
   jev_instructions: string;
@@ -232,6 +234,7 @@ export interface AuditRunRecord extends BaseRecord {
 }
 
 export interface SettingsRecord extends BaseRecord {
+  field_updated_at?: Record<string, string>;
   singleton_key: string;
   schedule_windows: ScheduleWindow[];
   window_run_history: Record<string, string>;

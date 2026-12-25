@@ -1,0 +1,76 @@
+/// <reference types="@sveltejs/kit" />
+/**
+ * @arch-archetype edge-cache
+ * @arch-rule Cache only explicit read surfaces and never intercept unsafe writes.
+ * @arch-summary Implements the Sift PWA cache matrix and offline navigation fallback.
+ * @arch-assumes SvelteKit injects build, files, and version at compile time.
+ */
+import { build, files, version } from "$service-worker";
+const STATIC_CACHE = `sift-static-${version}`;
+const PAGE_CACHE = `sift-pages-${version}`;
+const FONT_CACHE = "sift-fonts-v1";
+const ASSETS = [...build, ...files];
+const SWR_ROUTES = new Set(["/", "/feed", "/watchlist", "/analytics", "/settings", "/audits"]);
+const NEVER = ["/api/events", "/api/novnc/ws", "/api/health", "/api/sessions/", "/api/browser/", "/browser", "/onboarding"];
+const OFFLINE = `<!doctype html><html><meta name="viewport" content="width=device-width"><meta name="theme-color" content="#f6f3ec"><style>body{margin:0;background:#f6f3ec;color:#1a1916;font:16px system-ui}main{max-width:38rem;margin:15vh auto;padding:2rem}h1{font:40px Georgia}a{color:#8c2d19;margin-right:1rem}</style><main><h1>You're offline.</h1><p>This page isn't available in your offline cache yet.</p><a href="/">Edition</a><a href="/feed">Feed</a></main></html>`;
+const isSwrRoute = (path: string) => {
+  // @arch-flow-step Normalizes SvelteKit data URLs to the owning route before allowlisting.
+  const normalized = path.replace(/\/__data\.json$/, "").replace(/\/$/, "") || "/";
+  return SWR_ROUTES.has(normalized);
+};
+async function purgeRouteCaches(paths?: string[]) {
+  // @arch-flow-step Removes only route HTML and data cache entries affected by a mutation.
+  const cache = await caches.open(PAGE_CACHE);
+  if (!paths) { await cache.keys().then((keys) => Promise.all(keys.map((key) => cache.delete(key)))); return; }
+  for (const path of paths) for (const key of await cache.keys()) {
+    const url = new URL(key.url);
+    if (url.pathname === path || url.pathname === `${path.replace(/\/$/, "")}/__data.json`) await cache.delete(key);
+  }
+}
+self.addEventListener("install", (event) => {
+  event.waitUntil(caches.open(STATIC_CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
+});
+self.addEventListener("activate", (event) => {
+  event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((key) => (key.startsWith("sift-static-") || key.startsWith("sift-pages-")) && key !== STATIC_CACHE && key !== PAGE_CACHE).map((key) => caches.delete(key)))).then(() => self.clients.claim()));
+});
+self.addEventListener("message", (event: ExtendableMessageEvent) => {
+  if (event.data?.type === "INVALIDATE_ROUTES") event.waitUntil(purgeRouteCaches(event.data.paths));
+});
+self.addEventListener("fetch", (event: FetchEvent) => {
+  const request = event.request; const url = new URL(request.url);
+  if (request.method !== "GET") {
+    event.respondWith(fetch(request).then((response) => {
+      if (response.ok && url.origin === self.location.origin && url.pathname.startsWith("/api/")) {
+        const p = url.pathname;
+        const paths = p.startsWith("/api/posts/") ? ["/", "/feed", "/watchlist", "/audits"] : p === "/api/settings" ? undefined : p.startsWith("/api/watchlist") ? ["/watchlist", "/"] : p.startsWith("/api/brief/") ? ["/"] : p.startsWith("/api/profile") ? ["/settings", "/audits"] : p.startsWith("/api/audits/") ? ["/audits", "/settings"] : [];
+        event.waitUntil(purgeRouteCaches(paths));
+      }
+      return response;
+    }));
+    return;
+  }
+  if (NEVER.some((path) => url.pathname === path || url.pathname.startsWith(path))) {
+    if (url.pathname === "/browser" || url.pathname.startsWith("/onboarding")) event.respondWith(fetch(request).catch(() => new Response(OFFLINE, { headers: { "Content-Type": "text/html; charset=utf-8" } })));
+    return;
+  }
+  if (url.origin === self.location.origin && (ASSETS.includes(url.pathname) || url.pathname.startsWith("/_app/immutable/"))) {
+    event.respondWith(caches.open(STATIC_CACHE).then(async (cache) => (await cache.match(request)) ?? fetch(request).then((response) => { if (response.ok) event.waitUntil(cache.put(request, response.clone())); return response; })));
+    return;
+  }
+  if (url.hostname === "fonts.gstatic.com") {
+    event.respondWith(caches.open(FONT_CACHE).then(async (cache) => (await cache.match(request)) ?? fetch(request).then((response) => { if (response.ok) event.waitUntil(cache.put(request, response.clone())); return response; })));
+    return;
+  }
+  if (url.hostname === "fonts.googleapis.com") {
+    event.respondWith(caches.open(FONT_CACHE).then(async (cache) => { const cached = await cache.match(request); const update = fetch(request).then(async (r) => { if (r.ok) await cache.put(request, r.clone()); return r; }); if (cached) { event.waitUntil(update.then(() => undefined).catch(() => undefined)); return cached; } return update; }));
+    return;
+  }
+  if (url.origin === self.location.origin && (isSwrRoute(url.pathname) || url.pathname === "/api/analytics")) {
+    event.respondWith(caches.open(PAGE_CACHE).then(async (cache) => {
+      const cached = await cache.match(request);
+      const update = fetch(request).then(async (response) => { if (response.ok) await cache.put(request, response.clone()); return response; });
+      if (cached) { event.waitUntil(update.then(() => undefined).catch(() => undefined)); return cached; }
+      try { return await update; } catch { if (request.mode === "navigate") return new Response(OFFLINE, { headers: { "Content-Type": "text/html; charset=utf-8" } }); throw new Error("Network unavailable"); }
+    }));
+  }
+});

@@ -2,6 +2,7 @@
 import { invalidateAll } from "$app/navigation";
 import PostCard from "$lib/components/PostCard.svelte";
 import WatchlistForm from "$lib/components/WatchlistForm.svelte";
+import { outboxStore } from "$lib/offline/outbox.svelte";
 
 let { data } = $props();
 
@@ -13,18 +14,9 @@ async function toggleRule(id: string, enabled: boolean) {
   ruleError = "";
   busyRuleIds = { ...busyRuleIds, [id]: true };
   try {
-    const res = await fetch(`/api/watchlist/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled }),
-    });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      ruleError = body.error || "Failed to update watchlist rule.";
-      await invalidateAll();
-      return;
-    }
-    await invalidateAll();
+    const result = await outboxStore.executeOrQueue({ kind: "watchlist_patch", url: `/api/watchlist/${id}`, method: "PATCH", recordId: id, patch: { enabled } });
+    if (!result.ok) { ruleError = result.error || "Failed to update watchlist rule."; return; }
+    if (!result.queued) await invalidateAll();
   } catch (err) {
     ruleError = err instanceof Error ? err.message : "Network error.";
     await invalidateAll();
@@ -38,13 +30,9 @@ async function deleteRule(id: string) {
   ruleError = "";
   busyRuleIds = { ...busyRuleIds, [id]: true };
   try {
-    const res = await fetch(`/api/watchlist/${id}`, { method: "DELETE" });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      ruleError = body.error || "Failed to delete watchlist rule.";
-      return;
-    }
-    await invalidateAll();
+    const result = await outboxStore.executeOrQueue({ kind: "watchlist_delete", url: `/api/watchlist/${id}`, method: "DELETE", recordId: id, patch: null });
+    if (!result.ok) { ruleError = result.error || "Failed to delete watchlist rule."; return; }
+    if (!result.queued) await invalidateAll();
   } catch (err) {
     ruleError = err instanceof Error ? err.message : "Network error.";
   } finally {
@@ -67,7 +55,7 @@ async function deleteRule(id: string) {
   <div class="grid gap-10 lg:grid-cols-12">
     <section class="lg:col-span-7">
       <h2 class="font-serif text-2xl font-medium border-b sift-rule pb-2 mb-2">
-        Matches ({data.matchedPosts.length})
+          Matches ({data.matchedPosts.length})
       </h2>
 
       {#if data.matchedPosts.length === 0}
@@ -107,7 +95,7 @@ async function deleteRule(id: string) {
           <p class="text-sm" style="color: var(--sift-muted);">No rules defined yet.</p>
         {:else}
           <ul class="divide-y sift-rule">
-            {#each data.rules as rule (rule.id)}
+            {#each data.rules.filter((rule) => !outboxStore.deletedWatchlistIds[rule.id]) as rule (rule.id)}
               <li class="py-4 space-y-2">
                 <div class="flex items-start justify-between gap-3">
                   <div class="min-w-0">
@@ -122,7 +110,7 @@ async function deleteRule(id: string) {
                       type="checkbox"
                       aria-label={`Enable rule ${rule.slug}`}
                       disabled={Boolean(busyRuleIds[rule.id])}
-                      checked={rule.enabled}
+                      checked={outboxStore.watchlistPatches[rule.id]?.enabled ?? rule.enabled}
                       onchange={(e) =>
                         void toggleRule(rule.id, (e.currentTarget as HTMLInputElement).checked)}
                       class="accent-[var(--sift-accent)]"

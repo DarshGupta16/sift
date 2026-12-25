@@ -6,11 +6,18 @@ import { page } from "$app/state";
 import AuthBanner from "$lib/components/AuthBanner.svelte";
 import DriftBanner from "$lib/components/DriftBanner.svelte";
 import Nav from "$lib/components/Nav.svelte";
+import ToastHost from "$lib/components/ToastHost.svelte";
 import { liveStore } from "$lib/stores/live.svelte";
+import { networkStore, sendSwInvalidate } from "$lib/stores/network.svelte";
+import { outboxStore } from "$lib/offline/outbox.svelte";
 
 let { data, children } = $props();
 
 onMount(() => {
+  const cleanupNetwork = networkStore.init();
+  void outboxStore.init().then(() => { if (navigator.onLine) void outboxStore.flush(() => invalidateAll()); });
+  const online = () => void outboxStore.flush(() => invalidateAll());
+  window.addEventListener("online", online);
   const disconnect = liveStore.connect();
   return () => {
     if (invalidateTimer) {
@@ -18,6 +25,8 @@ onMount(() => {
       invalidateTimer = null;
     }
     disconnect();
+    cleanupNetwork();
+    window.removeEventListener("online", online);
   };
 });
 
@@ -32,7 +41,10 @@ function shouldInvalidateForEvent(collection: string, pathname: string): boolean
     return collection === "sessions";
   }
   if (pathname.startsWith("/settings")) {
-    return collection === "sessions" || collection === "taste_profile";
+    return collection === "sessions" || collection === "taste_profile" || collection === "parser_mappings";
+  }
+  if (pathname.startsWith("/audits")) {
+    return collection === "sessions" || collection === "audit_runs" || collection === "posts";
   }
   if (pathname.startsWith("/analytics")) {
     return collection === "sessions" || collection === "usage_logs";
@@ -58,6 +70,7 @@ $effect(() => {
       if (invalidateTimer) clearTimeout(invalidateTimer);
       invalidateTimer = setTimeout(() => {
         invalidateTimer = null;
+        sendSwInvalidate([page.url.pathname]);
         void invalidateAll();
       }, 250);
     }
@@ -93,6 +106,8 @@ let currentPageTitle = $derived(
     <Nav
       isRunning={Boolean(data.runningSession)}
       liveConnected={liveStore.connected}
+      isOnline={networkStore.online}
+      pendingOps={outboxStore.pendingCount}
     />
     <AuthBanner show={data.settings?.x_auth_status === "auth_required"} />
     <DriftBanner
@@ -113,4 +128,5 @@ let currentPageTitle = $derived(
       {@render children()}
     {/if}
   </main>
+  <ToastHost />
 </div>

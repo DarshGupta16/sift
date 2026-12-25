@@ -6,6 +6,7 @@ import LiveDoomscrollPanel from "$lib/components/LiveDoomscrollPanel.svelte";
 import NoVncViewer from "$lib/components/NoVncViewer.svelte";
 import { formatShortDate } from "$lib/format";
 import { liveStore } from "$lib/stores/live.svelte";
+import { networkStore } from "$lib/stores/network.svelte";
 
 let { data } = $props();
 
@@ -169,6 +170,7 @@ onMount(() => {
 });
 
 async function runNow() {
+  if (!networkStore.requireOnline("control the harvester")) return;
   busy = true;
   actionError = "";
   try {
@@ -192,6 +194,7 @@ async function runNow() {
 }
 
 async function togglePause() {
+  if (!networkStore.requireOnline("control the harvester")) return;
   busy = true;
   actionError = "";
   const endpoint = workerPaused ? "/api/sessions/resume" : "/api/sessions/pause";
@@ -211,6 +214,7 @@ async function togglePause() {
 }
 
 async function stopSession() {
+  if (!networkStore.requireOnline("control the harvester")) return;
   busy = true;
   actionError = "";
   try {

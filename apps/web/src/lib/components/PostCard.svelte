@@ -1,6 +1,7 @@
 <script lang="ts">
 import type { FeedbackValue, PostRecord } from "@sift/core";
 import { formatPct, formatShortDate, safeHref } from "$lib/format";
+import { outboxStore } from "$lib/offline/outbox.svelte";
 
 interface Props {
   post: PostRecord;
@@ -11,6 +12,7 @@ interface Props {
 }
 
 let { post, timeZone, highlightReason = "", matchedRuleLabels = [], onUpdate }: Props = $props();
+let displayPost = $derived(outboxStore.applyPostOverlay(post));
 
 let expanded = $state(false);
 let noteOpen = $state(false);
@@ -22,7 +24,7 @@ let saveError = $state("");
 $effect(() => {
   if (post.id !== lastPostId || !noteOpen) {
     lastPostId = post.id;
-    noteDraft = post.user_note ?? "";
+    noteDraft = displayPost.user_note ?? "";
   }
 });
 
@@ -34,18 +36,9 @@ async function patchPost(payload: {
   saving = true;
   saveError = "";
   try {
-    const res = await fetch(`/api/posts/${post.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      saveError = body.error || "Could not save change.";
-      return false;
-    }
-    const updated = (await res.json()) as PostRecord;
-    onUpdate?.(updated);
+    const result = await outboxStore.executeOrQueue({ kind: "post_patch", url: `/api/posts/${post.id}`, method: "PATCH", recordId: post.id, patch: payload });
+    if (!result.ok) { saveError = result.error || "Could not save change."; return false; }
+    if (!result.queued) onUpdate?.(result.data as PostRecord);
     return true;
   } catch (err) {
     saveError = err instanceof Error ? err.message : "Network error.";
@@ -56,12 +49,12 @@ async function patchPost(payload: {
 }
 
 function toggleFeedback(next: "up" | "down") {
-  const value: FeedbackValue = post.feedback === next ? "none" : next;
+  const value: FeedbackValue = displayPost.feedback === next ? "none" : next;
   void patchPost({ feedback: value });
 }
 
 function togglePin() {
-  void patchPost({ pinned: !post.pinned });
+  void patchPost({ pinned: !displayPost.pinned });
 }
 
 async function saveNote() {
@@ -72,16 +65,16 @@ async function saveNote() {
   }
 }
 
-let postHref = $derived(safeHref(post.url));
+let postHref = $derived(safeHref(displayPost.url));
 let externalLinks = $derived(
-  post.external_urls
+  displayPost.external_urls
     .slice(0, 3)
     .map((url) => ({ url, href: safeHref(url) }))
     .filter((link): link is { url: string; href: string } => link.href !== null),
 );
 
 let hasLongContent = $derived(
-  post.text.length > 360 || Boolean(post.article_text) || Boolean(post.quoted_text),
+  displayPost.text.length > 360 || Boolean(displayPost.article_text) || Boolean(displayPost.quoted_text),
 );
 </script>
 
@@ -89,32 +82,32 @@ let hasLongContent = $derived(
   <div class="card-top">
     <div class="author-line">
       <span class="author-name">
-        {post.author_name || post.author_handle}
+        {displayPost.author_name || displayPost.author_handle}
       </span>
       <span class="author-handle">
-        @{post.author_handle}
+        @{displayPost.author_handle}
       </span>
-      {#if post.posted_at}
+      {#if displayPost.posted_at}
         <span class="author-date">
-          · {formatShortDate(post.posted_at, timeZone)}
+          · {formatShortDate(displayPost.posted_at, timeZone)}
         </span>
       {/if}
     </div>
 
     <div class="badges">
-      {#if post.is_promoted}
+      {#if displayPost.is_promoted}
         <span class="badge promoted">Promoted</span>
       {/if}
-      {#if post.is_breaking_news >= 0.7}
+      {#if displayPost.is_breaking_news >= 0.7}
         <span class="badge breaking">Breaking</span>
       {/if}
-      {#if post.is_thread}
+      {#if displayPost.is_thread}
         <span class="badge thread">
-          Thread{post.thread_post_count > 1 ? ` · ${post.thread_post_count}` : ""}
+          Thread{displayPost.thread_post_count > 1 ? ` · ${displayPost.thread_post_count}` : ""}
         </span>
       {/if}
-      <span class="score" title="Relevance score">{formatPct(post.relevance)}</span>
-      <span class="score" title="Substance score (0–2)">S{post.substance_score.toFixed(1)}</span>
+      <span class="score" title="Relevance score">{formatPct(displayPost.relevance)}</span>
+      <span class="score" title="Substance score (0–2)">S{displayPost.substance_score.toFixed(1)}</span>
     </div>
   </div>
 
@@ -131,19 +124,19 @@ let hasLongContent = $derived(
   {/if}
 
   <div class="card-body">
-    <p class="card-text {expanded ? '' : 'clamped'}">{post.text}</p>
+    <p class="card-text {expanded ? '' : 'clamped'}">{displayPost.text}</p>
 
-    {#if expanded && post.quoted_text}
+    {#if expanded && displayPost.quoted_text}
       <blockquote class="quoted">
         <span class="label">Quoted post</span>
-        <p>{post.quoted_text}</p>
+        <p>{displayPost.quoted_text}</p>
       </blockquote>
     {/if}
 
-    {#if expanded && post.article_text}
+    {#if expanded && displayPost.article_text}
       <div class="article-box">
         <span class="label">Extracted article</span>
-        <p>{post.article_text.slice(0, 3200)}</p>
+        <p>{displayPost.article_text.slice(0, 3200)}</p>
       </div>
     {/if}
 
@@ -162,38 +155,38 @@ let hasLongContent = $derived(
     <div class="actions">
       <button
         type="button"
-        class="chip-btn keep {post.feedback === 'up' ? 'active' : ''}"
+        class="chip-btn keep {displayPost.feedback === 'up' ? 'active' : ''}"
         disabled={saving}
         onclick={() => toggleFeedback("up")}
-        aria-pressed={post.feedback === "up"}
+        aria-pressed={displayPost.feedback === "up"}
         title="Keep — more like this"
       >
         ↑ Keep
       </button>
       <button
         type="button"
-        class="chip-btn less {post.feedback === 'down' ? 'active' : ''}"
+        class="chip-btn less {displayPost.feedback === 'down' ? 'active' : ''}"
         disabled={saving}
         onclick={() => toggleFeedback("down")}
-        aria-pressed={post.feedback === "down"}
+        aria-pressed={displayPost.feedback === "down"}
         title="Less — fewer like this"
       >
         ↓ Less
       </button>
       <button
         type="button"
-        class="chip-btn note {post.user_note ? 'has-note' : ''}"
+        class="chip-btn note {displayPost.user_note ? 'has-note' : ''}"
         onclick={() => (noteOpen = !noteOpen)}
         title="Add a private note"
       >
-        {post.user_note ? "Note saved" : "Note"}
+        {displayPost.user_note ? "Note saved" : "Note"}
       </button>
       <button
         type="button"
-        class="chip-btn pin {post.pinned ? 'active' : ''}"
+        class="chip-btn pin {displayPost.pinned ? 'active' : ''}"
         disabled={saving}
         onclick={togglePin}
-        aria-pressed={post.pinned}
+        aria-pressed={displayPost.pinned}
         title="Pin"
       >
         Pin

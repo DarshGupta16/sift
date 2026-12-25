@@ -8,9 +8,11 @@ import { json } from "@sveltejs/kit";
 import { z } from "zod";
 import { sanitizeSettingsResponse } from "$lib/server/credentials";
 import { getRepo } from "$lib/server/repo";
+import { resolveLwwPatch } from "$lib/server/lww";
 import type { RequestHandler } from "./$types";
 
 const settingsPatchSchema = z.object({
+  client_updated_at: z.string().datetime().optional(),
   schedule_windows: z.array(scheduleWindowSchema).optional(),
   feed_mode: z.enum(FEED_MODES).optional(),
   session_post_cap: z.number().int().min(1).max(500).optional(),
@@ -55,6 +57,11 @@ export const PATCH: RequestHandler = async ({ request }) => {
     );
   }
   const repo = await getRepo();
-  const updated = await repo.updateSettings(parsed.data);
+  const { client_updated_at, ...data } = parsed.data;
+  const current = await repo.getSettings();
+  const resolved = resolveLwwPatch(current.field_updated_at, data, client_updated_at);
+  const updated = resolved.changed
+    ? await repo.updateSettings({ ...resolved.appliedPatch, field_updated_at: resolved.nextFieldUpdatedAt })
+    : current;
   return json(sanitizeSettingsResponse(updated));
 };

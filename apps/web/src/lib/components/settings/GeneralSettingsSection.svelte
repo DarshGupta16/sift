@@ -1,6 +1,7 @@
 <script lang="ts">
 import type { FeedMode, KinematicsConfig, ModelPricingMap, ScheduleWindow } from "@sift/core";
 import WindowEditor from "$lib/components/WindowEditor.svelte";
+import { outboxStore } from "$lib/offline/outbox.svelte";
 
 // Local copy avoids pulling @sift/core's barrel (which re-exports node:crypto) into the browser bundle.
 const DEFAULT_KINEMATICS_DEFAULTS = {
@@ -48,24 +49,41 @@ let settingsMsg = $state("");
 let settingsError = $state("");
 let savingSettings = $state(false);
 let initialized = false;
+let appliedOfflineOverlay = false;
 
-$effect(() => {
-  if (initialized) return;
-  initialized = true;
-  windows = settings.schedule_windows;
-  timezone = settings.timezone;
-  feedMode = settings.feed_mode;
-  sessionPostCap = settings.session_post_cap;
-  sessionTimeoutMin = settings.session_timeout_min;
-  postTtlDays = settings.post_ttl_days;
-  seenTtlDays = settings.seen_ttl_days;
-  kinematics = { ...settings.kinematics_config };
-  pricingRows = Object.entries(settings.model_pricing).map(([model, price]) => ({
+function hydrateForm(patch: Partial<GeneralSettingsData> | null) {
+  const values = { ...settings, ...(patch ?? {}) };
+  windows = values.schedule_windows;
+  timezone = values.timezone;
+  feedMode = values.feed_mode;
+  sessionPostCap = values.session_post_cap;
+  sessionTimeoutMin = values.session_timeout_min;
+  postTtlDays = values.post_ttl_days;
+  seenTtlDays = values.seen_ttl_days;
+  kinematics = { ...values.kinematics_config };
+  pricingRows = Object.entries(values.model_pricing).map(([model, price]) => ({
     id: nextPricingRowId++,
     model,
     input: price.input_per_1m_usd,
     output: price.output_per_1m_usd,
   }));
+}
+
+$effect(() => {
+  if (!initialized) {
+    initialized = true;
+    hydrateForm(outboxStore.settingsPatch as Partial<GeneralSettingsData> | null);
+    if (outboxStore.ready) {
+      appliedOfflineOverlay = true;
+    }
+    return;
+  }
+  if (!appliedOfflineOverlay && outboxStore.ready) {
+    appliedOfflineOverlay = true;
+    if (outboxStore.settingsPatch) {
+      hydrateForm(outboxStore.settingsPatch as Partial<GeneralSettingsData>);
+    }
+  }
 });
 
 /**
@@ -113,10 +131,7 @@ async function saveGeneralSettings() {
     const parsedPricing = Object.fromEntries(pricingEntries) as ModelPricingMap;
 
     // @arch-flow-step Sends validated pricing with the other general settings through the existing settings API.
-    const res = await fetch("/api/settings", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    const result = await outboxStore.executeOrQueue({ kind: "settings_patch", url: "/api/settings", method: "PATCH", patch: {
         schedule_windows: windows,
         timezone,
         feed_mode: feedMode,
@@ -126,11 +141,13 @@ async function saveGeneralSettings() {
         seen_ttl_days: seenTtlDays,
         kinematics_config: kinematics ?? undefined,
         model_pricing: parsedPricing,
-      }),
-    });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      settingsError = body.error || "Failed to save settings.";
+      } });
+    if (!result.ok) {
+      settingsError = result.error || "Failed to save settings.";
+      return;
+    }
+    if (result.queued) {
+      settingsMsg = "Saved offline — will sync when back online.";
       return;
     }
     settingsMsg = "Settings updated.";
@@ -151,17 +168,13 @@ async function resetKinematicsField(field: keyof KinematicsConfig, value: number
   settingsError = "";
   try {
     // @arch-flow-step Persists the targeted reset without including other unsaved form edits.
-    const res = await fetch("/api/settings", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kinematics_config: kinematics }),
-    });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
+    const result = await outboxStore.executeOrQueue({ kind: "settings_patch", url: "/api/settings", method: "PATCH", patch: { kinematics_config: kinematics } });
+    if (!result.ok) {
       kinematics[field] = previousValue;
-      settingsError = body.error || "Failed to reset setting.";
+      settingsError = result.error || "Failed to reset setting.";
       return;
     }
+    if (result.queued) { settingsMsg = "Saved offline — will sync when back online."; return; }
     settingsMsg = "Setting reset and saved.";
     await onSaved();
   } catch (err) {

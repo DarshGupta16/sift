@@ -1,4 +1,5 @@
 <script lang="ts">
+import { networkStore } from "$lib/stores/network.svelte";
 import type { TasteProfileRecord } from "@sift/core";
 import { formatShortDate } from "$lib/format";
 
@@ -27,6 +28,7 @@ $effect(() => {
 });
 
 async function saveProfile() {
+  if (!networkStore.requireOnline("update your taste profile")) return;
   profileBusy = true;
   profileMsg = "";
   try {
@@ -54,6 +56,7 @@ async function saveProfile() {
 }
 
 async function recompile(mode: "incremental" | "full") {
+  if (!networkStore.requireOnline("update your taste profile")) return;
   profileBusy = true;
   profileMsg = "";
   try {

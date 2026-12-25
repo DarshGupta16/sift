@@ -1,5 +1,6 @@
 <script lang="ts">
 import type { MaskedCredentialsStatus } from "@sift/core";
+import { networkStore } from "$lib/stores/network.svelte";
 
 interface TestResult {
   ok: boolean;
@@ -71,6 +72,7 @@ $effect(() => {
 
 async function saveAndTest(e: SubmitEvent) {
   e.preventDefault();
+  if (!networkStore.requireOnline("save or test API credentials")) return;
   busy = true;
   errorMsg = "";
   saveMsg = "";

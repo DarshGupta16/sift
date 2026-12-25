@@ -1,4 +1,5 @@
 <script lang="ts">
+import { networkStore } from "$lib/stores/network.svelte";
 import type { WatchlistRuleRecord } from "@sift/core";
 
 interface Props {
@@ -16,6 +17,7 @@ let errorMsg = $state("");
 
 async function submit(e: SubmitEvent) {
   e.preventDefault();
+  if (!networkStore.requireOnline("add a watchlist rule")) return;
   if (!userIntent.trim()) return;
   busy = true;
   errorMsg = "";

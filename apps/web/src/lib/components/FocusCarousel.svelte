@@ -3,6 +3,7 @@ import type { FeedbackValue, PostRecord } from "@sift/core";
 import { onMount } from "svelte";
 import FocusCard from "./FocusCard.svelte";
 import PostDetailDrawer from "./PostDetailDrawer.svelte";
+import { outboxStore } from "$lib/offline/outbox.svelte";
 
 interface FocusEntry {
   post: PostRecord;
@@ -33,7 +34,7 @@ let previousCount = -1;
 let items = $derived(
   entries.map((entry) => {
     const updated = overrides[entry.post.id];
-    return updated ? { ...entry, post: updated } : entry;
+    return { ...entry, post: outboxStore.applyPostOverlay(updated ?? entry.post) };
   }),
 );
 let count = $derived(items.length);
@@ -154,17 +155,12 @@ async function patchPost(
   savingIds[id] = true;
   saveError = "";
   try {
-    const res = await fetch(`/api/posts/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const body = (await res.json().catch(() => ({}))) as PostRecord & { error?: string };
-    if (!res.ok) {
-      saveError = body.error || "Could not save change.";
+    const result = await outboxStore.executeOrQueue({ kind: "post_patch", url: `/api/posts/${id}`, method: "PATCH", recordId: id, patch: payload });
+    if (!result.ok) {
+      saveError = result.error || "Could not save change.";
       return false;
     }
-    overrides = { ...overrides, [id]: body };
+    if (!result.queued) overrides = { ...overrides, [id]: result.data as PostRecord };
     return true;
   } catch (err) {
     saveError = err instanceof Error ? err.message : "Network error.";

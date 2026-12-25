@@ -3,6 +3,7 @@ import type { AuditRunMode, AuditRunRecord, AuditRunStatus } from "@sift/core";
 import { invalidateAll } from "$app/navigation";
 import { formatShortDate, formatUsd, safeHref } from "$lib/format";
 import type { AuditOverviewPayload } from "$lib/server/audits";
+import { networkStore } from "$lib/stores/network.svelte";
 
 let { data }: { data: { overview: AuditOverviewPayload } } = $props();
 
@@ -112,6 +113,7 @@ function outcomeText(run: AuditRunRecord): string {
 }
 
 async function triggerAudit() {
+  if (!networkStore.requireOnline("run an audit")) return;
   busy = true;
   statusMessage = "";
   errorMessage = "";

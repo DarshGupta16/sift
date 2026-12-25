@@ -3,6 +3,7 @@ import { onMount } from "svelte";
 import { invalidateAll } from "$app/navigation";
 import FocusCarousel from "$lib/components/FocusCarousel.svelte";
 import { formatShortDate, safeHref } from "$lib/format";
+import { networkStore } from "$lib/stores/network.svelte";
 
 let { data } = $props();
 
@@ -98,6 +99,7 @@ onMount(() => {
 });
 
 async function regenerateBrief() {
+  if (!networkStore.requireOnline("regenerate today's brief")) return;
   regenerating = true;
   regenError = "";
   try {

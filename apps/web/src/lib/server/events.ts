@@ -54,6 +54,8 @@ const WATCHED_COLLECTIONS = [
   COLLECTIONS.watchlistRules,
   COLLECTIONS.settings,
   COLLECTIONS.usageLogs,
+  COLLECTIONS.auditRuns,
+  COLLECTIONS.parserMappings,
 ];
 
 function broadcast(msg: SseEventMessage): void {

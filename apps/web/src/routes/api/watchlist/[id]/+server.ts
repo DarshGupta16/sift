@@ -3,9 +3,11 @@ import { json } from "@sveltejs/kit";
 import { z } from "zod";
 import { createLlmClient } from "$lib/server/llm";
 import { getRepo } from "$lib/server/repo";
+import { resolveLwwPatch } from "$lib/server/lww";
 import type { RequestHandler } from "./$types";
 
 const patchRuleSchema = z.object({
+  client_updated_at: z.string().datetime().optional(),
   user_intent: z.string().trim().min(4).optional(),
   threshold: z.number().min(0.1).max(0.99).optional(),
   require_upcoming: z.boolean().optional(),
@@ -25,18 +27,21 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
     return json({ error: "Rule not found" }, { status: 404 });
   }
 
-  const patch: Record<string, unknown> = { ...parsed.data };
-  if (parsed.data.user_intent) {
-    patch.user_intent = parsed.data.user_intent.trim();
+  const { client_updated_at, ...data } = parsed.data;
+  const resolved = resolveLwwPatch(existing.field_updated_at, data, client_updated_at);
+  if (!resolved.changed) return json(existing);
+  const patch: Record<string, unknown> = { ...resolved.appliedPatch, field_updated_at: resolved.nextFieldUpdatedAt };
+  if (resolved.appliedFields.includes("user_intent") && typeof resolved.appliedPatch.user_intent === "string") {
+    patch.user_intent = resolved.appliedPatch.user_intent.trim();
   }
-  if (parsed.data.user_intent && parsed.data.user_intent.trim() !== existing.user_intent) {
+  if (resolved.appliedFields.includes("user_intent") && typeof patch.user_intent === "string" && patch.user_intent !== existing.user_intent) {
     try {
       const llm = await createLlmClient(repo);
       const compiled = await llm.callStructured({
         slot: "strong",
         operation: "llm_watchlist_compile",
         system: PROMPTS.watchlistCompile.system,
-        user: PROMPTS.watchlistCompile.buildUser(parsed.data.user_intent.trim()),
+        user: PROMPTS.watchlistCompile.buildUser(String(patch.user_intent)),
         schema: llmWatchlistCompileOutputSchema,
         temperature: 0.1,
         checkCnlField: (res) => res.jev_instructions,

@@ -13,8 +13,6 @@ let errorMessage = $state("");
 let expandedRunId = $state<string | null>(null);
 
 const overview = $derived(data.overview);
-const activeBatch = $derived(overview.pending_batch);
-const activeRun = $derived(overview.active_run);
 const queuedPosts = $derived(overview.queued_posts);
 
 const noteCount = $derived(queuedPosts.filter((p) => Boolean(p.user_note?.trim())).length);
@@ -24,26 +22,9 @@ const bothCount = $derived(
 );
 
 const currentState = $derived.by(() => {
-  if (activeBatch) {
-    if (activeBatch.parsedGate) {
-      return { label: "Completed · Applying", tone: "var(--sift-green)", bg: "var(--sift-green-soft, transparent)" };
-    }
-    const status = activeRun?.status ?? "in_progress";
-    const labelMap: Record<string, string> = {
-      validating: "Batch Validating",
-      in_progress: "Batch In Progress",
-      finalizing: "Batch Finalizing",
-      completed: "Batch Completed",
-    };
-    return {
-      label: labelMap[status] ?? "Batch Pending",
-      tone: "var(--sift-amber)",
-      bg: "var(--sift-amber-soft)",
-    };
-  }
   if (queuedPosts.length > 0) {
     return {
-      label: overview.batch_supported ? "Queued for 03:30" : "Queued (Direct Sync)",
+      label: "Queued for 03:30",
       tone: "var(--sift-accent)",
       bg: "var(--sift-accent-soft)",
     };
@@ -54,23 +35,6 @@ const currentState = $derived.by(() => {
     bg: "transparent",
   };
 });
-
-function elapsedInfo(submittedAt: string | undefined): { label: string; pct: number } {
-  if (!submittedAt) return { label: "—", pct: 0 };
-  const startMs = Date.parse(submittedAt);
-  if (Number.isNaN(startMs)) return { label: "—", pct: 0 };
-  const elapsedMs = Math.max(0, Date.now() - startMs);
-  const totalMinutes = Math.floor(elapsedMs / 60_000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  const pct = Math.min(100, (elapsedMs / (24 * 3_600_000)) * 100);
-  return {
-    label: hours > 0 ? `${hours}h ${minutes}m elapsed` : `${minutes}m elapsed`,
-    pct,
-  };
-}
-
-const batchElapsed = $derived(elapsedInfo(activeBatch?.submittedAt ?? activeRun?.submitted_at));
 
 function modeLabel(mode: AuditRunMode): string {
   if (mode === "batch") return "OpenAI Batch";
@@ -101,7 +65,7 @@ function toggleRun(id: string) {
 
 function outcomeText(run: AuditRunRecord): string {
   if (run.status === "validating" || run.status === "in_progress" || run.status === "finalizing") {
-    return "Waiting for OpenAI";
+    return "In progress";
   }
   if (run.status === "failed" || run.status === "expired" || run.status === "cancelled") {
     return run.error_message || `Ended: ${run.status}`;
@@ -157,7 +121,7 @@ async function triggerAudit() {
         onclick={() => void triggerAudit()}
         class="sift-btn-primary rounded px-4 py-1.5 text-sm font-medium disabled:opacity-50"
       >
-        {busy ? "Working…" : activeBatch ? "Check Batch Now" : "Run Audit Now"}
+        {busy ? "Working…" : "Run Audit Now"}
       </button>
       <a
         href="/settings"
@@ -173,7 +137,7 @@ async function triggerAudit() {
       class="rounded border px-4 py-2.5 text-sm"
       style="background-color: var(--sift-amber-soft); border-color: var(--sift-amber); color: var(--sift-amber);"
     >
-      Worker control server is currently unreachable. Queued posts and saved history remain visible, but live batch polling and manual triggers are unavailable.
+      Worker control server is currently unreachable. Queued posts and saved history remain visible, but manual triggers are unavailable.
     </div>
   {/if}
 
@@ -227,7 +191,7 @@ async function triggerAudit() {
           Audit Mode
         </div>
         <div class="text-sm font-medium">
-          {overview.batch_supported ? "OpenAI Batch (24h · 50% off)" : "Direct Sync Fallback"}
+          Direct Sync
         </div>
         <div class="font-mono text-[11px] truncate" style="color: var(--sift-muted);" title={overview.audit_base_url}>
           {overview.audit_model || "Unconfigured"}
@@ -246,52 +210,12 @@ async function triggerAudit() {
         </div>
       </div>
     </div>
-
-    {#if activeBatch}
-      <div class="border-t sift-rule pt-4 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
-          <div class="space-x-3">
-            <span><strong>Batch:</strong> {activeBatch.batchId}</span>
-            <span style="color: var(--sift-muted);">model: {activeBatch.model}</span>
-            <span style="color: var(--sift-muted);">posts: {activeBatch.postIds.length}</span>
-          </div>
-          <span style="color: var(--sift-muted);">
-            {batchElapsed.label} of 24h window · polled every 15m
-          </span>
-        </div>
-
-        <div class="h-1.5 w-full rounded-full overflow-hidden" style="background-color: var(--sift-rule);">
-          <div
-            class="h-full rounded-full transition-all"
-            style="width: {batchElapsed.pct.toFixed(1)}%; background-color: var(--sift-amber);"
-          ></div>
-        </div>
-
-        <div class="flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px]" style="color: var(--sift-muted);">
-          <span>Submitted: {formatShortDate(activeBatch.submittedAt, overview.timezone)}</span>
-          <span>Input file: {activeBatch.inputFileId}</span>
-          <span>Custom ID: {activeBatch.customId}</span>
-          {#if activeRun?.last_polled_at}
-            <span>Last polled: {formatShortDate(activeRun.last_polled_at, overview.timezone)}</span>
-          {/if}
-        </div>
-
-        {#if activeRun?.request_payload}
-          <details class="rounded border sift-rule p-3 text-xs">
-            <summary class="cursor-pointer font-mono" style="color: var(--sift-muted);">
-              Inspect submitted batch request payload
-            </summary>
-            <pre class="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed">{JSON.stringify(activeRun.request_payload, null, 2)}</pre>
-          </details>
-        {/if}
-      </div>
-    {/if}
   </section>
 
   <!-- Queued Feedback -->
   <section class="space-y-4">
     <div class="flex flex-wrap items-baseline justify-between gap-2 border-b sift-rule pb-2">
-      <h2 class="font-serif text-2xl font-medium">Queued Feedback (Next Batch)</h2>
+      <h2 class="font-serif text-2xl font-medium">Queued Feedback</h2>
       <span class="font-mono text-xs" style="color: var(--sift-muted);">
         {queuedPosts.length} unaudited item{queuedPosts.length === 1 ? "" : "s"}
       </span>
@@ -359,7 +283,7 @@ async function triggerAudit() {
     {#if overview.preview_payload}
       <details class="rounded border sift-rule p-4 text-xs" style="background-color: var(--sift-surface);">
         <summary class="cursor-pointer font-mono font-medium">
-          Preview next audit request payload ({overview.preview_payload.mode === "batch" ? "OpenAI Batch 24h" : "Direct Sync"} · {overview.preview_payload.model})
+          Preview next audit request payload (Direct Sync · {overview.preview_payload.model})
         </summary>
         <div class="mt-4 space-y-4">
           <div>
@@ -394,7 +318,7 @@ async function triggerAudit() {
 
     {#if overview.history.length === 0}
       <p class="text-sm py-4" style="color: var(--sift-muted);">
-        No audit runs have been recorded yet. Future nightly batches, direct audits, and manual incremental recompiles will be logged here with their payloads and gate rationales.
+        No audit runs have been recorded yet. Future nightly audits and manual incremental recompiles will be logged here with their payloads and gate rationales.
       </p>
     {:else}
       <div class="divide-y sift-rule border rounded sift-rule overflow-hidden">

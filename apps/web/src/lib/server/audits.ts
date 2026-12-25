@@ -1,37 +1,23 @@
 import { type AuditRunRecord, type PostRecord, PROMPTS } from "@sift/core";
 import { resolveCurrentCredentials } from "./credentials";
 import { getRepo } from "./repo";
-import { type WorkerAuditBatchState, workerClient } from "./worker-client";
+import { workerClient } from "./worker-client";
 
 export interface AuditOverviewPayload {
   timezone: string;
-  batch_supported: boolean;
   audit_model: string;
   audit_base_url: string;
   next_nightly_run_iso: string;
   has_active_profile: boolean;
   active_profile_version: number | null;
   worker_reachable: boolean;
-  pending_batch: WorkerAuditBatchState | null;
-  active_run: AuditRunRecord | null;
   queued_posts: PostRecord[];
   preview_payload: {
     system: string;
     user: string;
     model: string;
-    mode: "batch" | "direct";
-    completion_window: "24h" | null;
   } | null;
   history: AuditRunRecord[];
-}
-
-function isOpenAiBatchUrl(baseUrl: string): boolean {
-  try {
-    const parsed = new URL(baseUrl);
-    return parsed.protocol === "https:" && parsed.hostname === "api.openai.com";
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -73,23 +59,20 @@ export function computeNextNightlyAuditIso(now: Date, timeZone: string): string 
 
 /**
  * @arch-archetype service
- * @arch-summary Aggregates queued feedback posts, active OpenAI batch state, live request preview, and audit history for the /audits page and API.
+ * @arch-summary Aggregates queued feedback posts, live request preview, and audit history for the /audits page and API.
  */
 export async function loadAuditOverview(): Promise<AuditOverviewPayload> {
-  // @arch-flow-step [AWAIT] Loads settings, credentials, active profile, queued feedback, history, and worker batch status in parallel.
+  // @arch-flow-step [AWAIT] Loads settings, credentials, active profile, queued feedback, history, and worker status in parallel.
   const repo = await getRepo();
-  const [settings, activeProfile, queuedPosts, activeRun, history, workerStatus] =
-    await Promise.all([
-      repo.getSettings(),
-      repo.getActiveTasteProfile(),
-      repo.listUnauditedFeedbackPosts(),
-      repo.getActiveAuditRun().catch(() => null),
-      repo.listAuditRuns(30).catch(() => []),
-      workerClient.getAuditStatus(),
-    ]);
+  const [settings, activeProfile, queuedPosts, history, workerStatus] = await Promise.all([
+    repo.getSettings(),
+    repo.getActiveTasteProfile(),
+    repo.listUnauditedFeedbackPosts(),
+    repo.listAuditRuns(30).catch(() => []),
+    workerClient.getAuditStatus(),
+  ]);
 
   const credentials = resolveCurrentCredentials(settings);
-  const batchSupported = isOpenAiBatchUrl(credentials.llmAuditBaseUrl);
 
   // @arch-flow-step Builds live prompt preview for queued feedback items when an active taste profile exists.
   const previewPayload =
@@ -105,22 +88,17 @@ export async function loadAuditOverview(): Promise<AuditOverviewPayload> {
             })),
           ),
           model: credentials.llmAuditModel,
-          mode: batchSupported ? ("batch" as const) : ("direct" as const),
-          completion_window: batchSupported ? ("24h" as const) : null,
         }
       : null;
 
   return {
     timezone: settings.timezone,
-    batch_supported: batchSupported,
     audit_model: credentials.llmAuditModel,
     audit_base_url: credentials.llmAuditBaseUrl,
     next_nightly_run_iso: computeNextNightlyAuditIso(new Date(), settings.timezone),
     has_active_profile: activeProfile !== null,
     active_profile_version: activeProfile?.version ?? null,
     worker_reachable: workerStatus.ok,
-    pending_batch: workerStatus.batch ?? null,
-    active_run: activeRun,
     queued_posts: queuedPosts,
     preview_payload: previewPayload,
     history,

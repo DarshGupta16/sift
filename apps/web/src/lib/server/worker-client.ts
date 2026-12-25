@@ -93,22 +93,8 @@ async function callWorker<T>(
   return data;
 }
 
-export interface WorkerAuditBatchState {
-  batchId: string;
-  inputFileId: string;
-  customId: string;
-  postIds: string[];
-  model: string;
-  submittedAt: string;
-  baseUrl?: string;
-  auditRunId?: string;
-  parsedGate?: { should_update: boolean; rationale: string };
-}
-
 export interface WorkerAuditStatusResponse {
   ok: boolean;
-  pending: boolean;
-  batch: WorkerAuditBatchState | null;
   error?: string;
 }
 
@@ -118,7 +104,6 @@ export interface WorkerAuditRunResponse {
   updatedProfile: boolean;
   newVersion: number | null;
   rationale: string;
-  batchId?: string | null;
   status?: string;
   error?: string;
 }
@@ -199,8 +184,6 @@ export const workerClient = {
     } catch (err) {
       return {
         ok: false,
-        pending: false,
-        batch: null,
         error: err instanceof Error ? err.message : "Worker unreachable",
       };
     }

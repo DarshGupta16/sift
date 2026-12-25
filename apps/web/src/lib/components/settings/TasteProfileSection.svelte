@@ -103,7 +103,7 @@ async function recompile(mode: "incremental" | "full") {
         disabled={profileBusy}
         onclick={() => void recompile("incremental")}
         class="sift-btn-secondary rounded px-3 py-1 text-xs font-mono"
-        title="Runs a synchronous Audit Gate + patch immediately (bypasses OpenAI Batch API)"
+        title="Runs a synchronous Audit Gate + patch immediately"
       >
         Incremental Recompile
       </button>

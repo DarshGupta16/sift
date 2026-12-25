@@ -34,6 +34,7 @@ export interface LlmCallOptions<T> {
   temperature?: number;
   sessionId?: string | null;
   checkCnlField?: (parsed: T) => string | null;
+  timeoutMs?: number;
 }
 
 function stripMarkdownFences(raw: string): string {
@@ -195,7 +196,7 @@ export class LlmClient {
         temperature: options.temperature ?? 0.2,
         jsonMode: true,
         reasoningEffort: slotConfig.reasoningEffort,
-        timeoutMs: 60_000,
+        timeoutMs: options.timeoutMs ?? 60_000,
       });
 
       await this.logCall(

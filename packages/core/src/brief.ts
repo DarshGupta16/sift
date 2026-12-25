@@ -223,6 +223,8 @@ export async function synthesizeDailyBrief(
     schema: llmBriefOutputSchema,
     temperature: opts.temperature ?? 0.3,
     sessionId: opts.sessionId ?? null,
+    // High-reasoning brief synthesis routinely runs past 60s over a 40-post corpus.
+    timeoutMs: 180_000,
   });
 
   const mainFocus = normalizeMainFocus(output.main_focus, validPostIds);

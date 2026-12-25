@@ -154,4 +154,41 @@ describe("cnl & llm client", () => {
       { model: "gpt-4o", effort: "high" },
     ]);
   });
+
+  test("LlmClient forwards custom timeoutMs and defaults to 60_000", async () => {
+    const repo = new MemoryRepository();
+    const timeouts: Array<number | undefined> = [];
+
+    const client = new LlmClient({
+      credentials: CREDS,
+      repo,
+      pricing: DEFAULT_MODEL_PRICING,
+      transport: async (req) => {
+        timeouts.push(req.timeoutMs);
+        return {
+          content: JSON.stringify({ should_update: false, rationale: "ok" }),
+          inputTokens: 10,
+          outputTokens: 5,
+        };
+      },
+    });
+
+    await client.callStructured({
+      slot: "audit",
+      operation: "llm_audit_gate",
+      system: "Check",
+      user: "Check",
+      schema: llmAuditGateOutputSchema,
+    });
+    await client.callStructured({
+      slot: "strong",
+      operation: "llm_digest_synthesis",
+      system: "Synthesize",
+      user: "Synthesize",
+      schema: llmAuditGateOutputSchema,
+      timeoutMs: 180_000,
+    });
+
+    expect(timeouts).toEqual([60_000, 180_000]);
+  });
 });

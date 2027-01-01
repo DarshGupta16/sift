@@ -1,5 +1,5 @@
 import { ensurePocketBaseSchema, PocketBaseRepository } from "@sift/core";
-import PocketBase from "pocketbase";
+import PocketBase, { type RecordModel } from "pocketbase";
 import { BrowserManager } from "./browser";
 import { loadWorkerConfig } from "./config";
 import { startControlServer } from "./control-server";
@@ -10,6 +10,61 @@ import { runPrunerJob } from "./jobs/pruner";
 import { runScorerRetryJob } from "./jobs/scorer-retry";
 import { startSchedulerLoop } from "./scheduler";
 
+function isSuperuserAuthLoss(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const status = "status" in err ? (err as { status?: number }).status : undefined;
+  const message =
+    "message" in err && typeof (err as { message?: unknown }).message === "string"
+      ? (err as { message: string }).message
+      : "";
+  return status === 401 || (status === 403 && message.includes("Only superusers"));
+}
+
+/**
+ * Wraps pb.send so a restarted PocketBase instance (which rotates the superuser
+ * tokenKey via `superuser upsert`) triggers a single-flight re-auth and retry.
+ */
+function attachSuperuserReauth(pb: PocketBase, email: string, password: string): void {
+  const originalSend = pb.send.bind(pb);
+  let inFlightAuth: Promise<void> | null = null;
+
+  const reauthenticate = (): Promise<void> => {
+    if (!inFlightAuth) {
+      inFlightAuth = (async () => {
+        console.warn("[worker] PocketBase superuser token rejected; re-authenticating...");
+        pb.authStore.clear();
+        const res = await originalSend<{ token: string; record: RecordModel }>(
+          "/api/collections/_superusers/auth-with-password",
+          {
+            method: "POST",
+            body: { identity: email, password },
+          },
+        );
+        pb.authStore.save(res.token, res.record);
+        console.log("[worker] PocketBase superuser re-authenticated.");
+      })().finally(() => {
+        inFlightAuth = null;
+      });
+    }
+    return inFlightAuth;
+  };
+
+  pb.send = async <T = unknown>(
+    path: string,
+    options: Record<string, unknown> = {},
+  ): Promise<T> => {
+    try {
+      return await originalSend<T>(path, options);
+    } catch (err) {
+      if (path.includes("/_superusers/auth-with-password") || !isSuperuserAuthLoss(err)) {
+        throw err;
+      }
+      await reauthenticate();
+      return await originalSend<T>(path, options);
+    }
+  };
+}
+
 async function connectPocketBase(pbUrl: string, email: string, password: string) {
   const maxAttempts = 20;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -17,6 +72,7 @@ async function connectPocketBase(pbUrl: string, email: string, password: string)
       const pb = new PocketBase(pbUrl);
       pb.autoCancellation(false);
       await pb.collection("_superusers").authWithPassword(email, password);
+      attachSuperuserReauth(pb, email, password);
       await ensurePocketBaseSchema(pb);
       console.log("[worker] connected to PocketBase and verified schema.");
       return pb;

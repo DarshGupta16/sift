@@ -52,6 +52,22 @@ function hasTriggeredWatchlist(
   return false;
 }
 
+function formatErrorDetails(err: unknown): string {
+  const base = err instanceof Error ? err.message : String(err);
+  if (typeof err === "object" && err !== null) {
+    const resp = (err as { response?: { data?: unknown }; data?: unknown }).response;
+    const data = resp?.data ?? (err as { data?: unknown }).data;
+    if (data && typeof data === "object" && Object.keys(data).length > 0) {
+      try {
+        return `${base} (${JSON.stringify(data)})`;
+      } catch {
+        return base;
+      }
+    }
+  }
+  return base;
+}
+
 function enqueueUniqueTweets(
   tweets: ParsedTweet[],
   queuedIds: Set<string>,
@@ -375,7 +391,13 @@ export async function runHarvestSession(
           );
           if (expandedText && expandedText.length > post.text.length) {
             await sleepMs(1000, sessionSignal);
-            post = await repo.updatePost(post.id, { text: expandedText });
+            try {
+              post = await repo.updatePost(post.id, { text: expandedText });
+            } catch (err) {
+              console.warn(
+                `[harvester] failed to save expanded text for ${tweet.external_id}: ${formatErrorDetails(err)}`,
+              );
+            }
           }
         }
 
@@ -391,22 +413,28 @@ export async function runHarvestSession(
             sessionSignal,
           );
           if (thread.count > 1 && !sessionSignal.aborted) {
-            post = await repo.updatePost(post.id, {
-              text: thread.text,
-              is_thread: true,
-              thread_post_count: thread.count,
-            });
-            if (jev && profile) {
-              const rescored = await scoreAndUpdatePost(
-                post,
-                "jev_thread_rescore",
-                tweet.external_id,
-              );
-              if (rescored) {
-                post = rescored.post;
-                relevance = rescored.relevance;
-                watchlistTriggered = rescored.watchlistTriggered;
+            try {
+              post = await repo.updatePost(post.id, {
+                text: thread.text,
+                is_thread: true,
+                thread_post_count: thread.count,
+              });
+              if (jev && profile) {
+                const rescored = await scoreAndUpdatePost(
+                  post,
+                  "jev_thread_rescore",
+                  tweet.external_id,
+                );
+                if (rescored) {
+                  post = rescored.post;
+                  relevance = rescored.relevance;
+                  watchlistTriggered = rescored.watchlistTriggered;
+                }
               }
+            } catch (err) {
+              console.warn(
+                `[harvester] failed to save expanded thread for ${tweet.external_id}: ${formatErrorDetails(err)}`,
+              );
             }
           }
           if (!sessionSignal.aborted) {
@@ -511,7 +539,7 @@ export async function runHarvestSession(
     if (options.signal?.aborted) {
       return await markAborted();
     }
-    const message = err instanceof Error ? err.message : String(err);
+    const message = formatErrorDetails(err);
     session = await repo.updateSession(session.id, {
       status: "failed",
       ended_at: new Date().toISOString(),

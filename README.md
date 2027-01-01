@@ -260,6 +260,8 @@ docker compose start
 
 ## License
 
+Copyright (c) 2026-2027 Darsh Gupta
+
 Sift is dual-licensed:
 
 - **Open Source — [GNU AGPLv3](LICENSE):** free to use, self-host, modify, and redistribute under the terms of the GNU Affero General Public License v3.0. Modifications distributed or made available to users over a network must also be released under AGPLv3 with attribution preserved.

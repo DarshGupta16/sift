@@ -13,3 +13,5 @@ coverage
 .tarmac/cache.sqlite-shm
 .tarmac/cache.sqlite-wal
 .local-test-profile
+sift-backup/
+*.tar.gz

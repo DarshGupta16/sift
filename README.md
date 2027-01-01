@@ -11,6 +11,10 @@ Sift is a self-hosted, single-user pipeline that browses `x.com` for you on a sc
 
 > **Status & disclaimer:** Sift is an experimental personal tool. Automating a logged-in `x.com` session carries the risk of rate limits, captchas, or account restrictions under X's Terms of Service. Use it conservatively and at your own risk.
 
+![Sift Daily Edition dashboard showing the Daily Brief and Main Focus carousel](docs/screenshots/edition.png)
+
+![Sift Browser view showing the embedded live noVNC Chromium window and realtime SSE harvest stream](docs/screenshots/browser.png)
+
 ---
 
 ## Why Sift exists

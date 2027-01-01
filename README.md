@@ -255,3 +255,14 @@ docker compose start
 - **Stored API keys fail to decrypt after moving hosts:** make sure `SIFT_ENCRYPTION_KEY` matches the key used when the keys were saved, or re-enter them in **Settings**.
 - **Chromium crashes or runs out of memory:** confirm `shm_size: "2gb"` is active and your host has enough free RAM. Check `docker compose logs -f worker`.
 - **Resetting completely:** `docker compose down -v` deletes both `pb_data` and `chrome_profile` (irreversible).
+
+---
+
+## License
+
+Sift is dual-licensed:
+
+- **Open Source — [GNU AGPLv3](LICENSE):** free to use, self-host, modify, and redistribute under the terms of the GNU Affero General Public License v3.0. Modifications distributed or made available to users over a network must also be released under AGPLv3 with attribution preserved.
+- **Commercial License:** if you want to host, embed, or redistribute Sift as part of a proprietary/closed-source product or service without AGPLv3's copyleft obligations, open an issue or reach out to the maintainer on GitHub ([@DarshGupta16](https://github.com/DarshGupta16)) for a commercial license.
+
+> **Note for contributors:** By submitting a pull request, you agree that your contribution may be licensed under both the GNU AGPLv3 and Sift's commercial license.
